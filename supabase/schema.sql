@@ -24,8 +24,9 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   mobile TEXT NOT NULL UNIQUE,
   pin TEXT NOT NULL CHECK (char_length(pin) = 4),
-  role TEXT NOT NULL CHECK (role IN ('admin', 'doctor', 'therapist', 'incharge', 'district_officer')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'doctor', 'therapist', 'nodal', 'incharge', 'district_officer')),
   gender TEXT NOT NULL DEFAULT 'na' CHECK (gender IN ('male', 'female', 'na')),
+  can_register_patients BOOLEAN NOT NULL DEFAULT false,
   photo_url TEXT,
   is_active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -203,6 +204,9 @@ ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS therapy_summary TEXT DEFAU
 ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_oil TEXT DEFAULT '';
 ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_required_items JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_instructions TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS can_register_patients BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'doctor', 'therapist', 'nodal', 'incharge', 'district_officer'));
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);

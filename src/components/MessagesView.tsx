@@ -86,20 +86,30 @@ export function MessagesView({
         for (const u of snapshot.users) {
           if (
             u.hospital_id === h.id &&
-            (u.role === 'admin' || u.role === 'doctor' || u.role === 'therapist')
+            (u.role === 'admin' ||
+              u.role === 'doctor' ||
+              u.role === 'therapist' ||
+              u.role === 'nodal')
           ) {
-            addStaff(u, `${u.role.toUpperCase()} • ${h.name}`);
+            addStaff(u, `${u.role === 'nodal' ? 'REG NODAL' : u.role.toUpperCase()} • ${h.name}`);
           }
         }
       }
     } else if (user.role === 'admin') {
-      // Admin chats with Doctors, Therapists & DO
+      // Admin chats with Doctors, Therapists, Reg Nodal & DO
       for (const u of snapshot.users) {
         if (
           u.hospital_id === hospitalId &&
-          (u.role === 'doctor' || u.role === 'therapist')
+          (u.role === 'doctor' || u.role === 'therapist' || u.role === 'nodal')
         ) {
-          addStaff(u, u.role === 'doctor' ? 'Doctor' : 'Panchakarma Therapist');
+          addStaff(
+            u,
+            u.role === 'doctor'
+              ? 'Doctor'
+              : u.role === 'nodal'
+                ? 'Registration Nodal'
+                : 'Panchakarma Therapist'
+          );
         } else if (
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)
@@ -108,7 +118,7 @@ export function MessagesView({
         }
       }
     } else if (user.role === 'doctor') {
-      // Doctor chats with their own Patients + all Therapists + Admin + DO
+      // Doctor chats with their own Patients + all Therapists + Reg Nodal + Admin + DO
       const myPatients = snapshot.referrals.filter(
         (r) => r.hospital_id === hospitalId && r.doctor_id === user.id && r.patient_mobile
       );
@@ -129,9 +139,16 @@ export function MessagesView({
       for (const u of snapshot.users) {
         if (
           u.hospital_id === hospitalId &&
-          (u.role === 'therapist' || u.role === 'admin')
+          (u.role === 'therapist' || u.role === 'admin' || u.role === 'nodal')
         ) {
-          addStaff(u, u.role === 'therapist' ? 'Panchakarma Therapist' : 'Hospital Admin');
+          addStaff(
+            u,
+            u.role === 'therapist'
+              ? 'Panchakarma Therapist'
+              : u.role === 'nodal'
+                ? 'Registration Nodal'
+                : 'Hospital Admin'
+          );
         } else if (
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)
@@ -139,14 +156,23 @@ export function MessagesView({
           addStaff(u, 'District Ayurvedic & Unani Officer (DAUO)');
         }
       }
-    } else if (user.role === 'therapist') {
-      // Therapist chats with all Doctors in hospital + Admin + DO
+    } else if (user.role === 'therapist' || user.role === 'nodal') {
+      // Therapist & Reg Nodal chat with Doctors + Peers + Admin + DO
       for (const u of snapshot.users) {
         if (
           u.hospital_id === hospitalId &&
-          (u.role === 'doctor' || u.role === 'admin')
+          (u.role === 'doctor' || u.role === 'admin' || u.role === 'therapist' || u.role === 'nodal')
         ) {
-          addStaff(u, u.role === 'doctor' ? 'Doctor' : 'Hospital Admin');
+          addStaff(
+            u,
+            u.role === 'doctor'
+              ? 'Doctor'
+              : u.role === 'admin'
+                ? 'Hospital Admin'
+                : u.role === 'nodal'
+                  ? 'Registration Nodal'
+                  : 'Panchakarma Therapist'
+          );
         } else if (
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)

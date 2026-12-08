@@ -211,7 +211,10 @@ export function PanchkramApp() {
       icon: React.ComponentType<{ className?: string }>;
       badge?: number;
     }[] = [{ id: 'home', label: 'Home', icon: Home }];
-    if (currentUser.role !== 'doctor') {
+    if (
+      currentUser.role !== 'doctor' ||
+      Boolean(currentUser.can_register_patients)
+    ) {
       tabs.push({ id: 'floor', label: 'Floor', icon: CalendarCheck });
     }
     if (
@@ -308,6 +311,7 @@ export function PanchkramApp() {
     admin: 'Admin',
     doctor: 'Doctor',
     therapist: 'Therapist',
+    nodal: 'Reg. Nodal',
     incharge: 'In-Charge',
     district_officer: 'DAUO',
   };

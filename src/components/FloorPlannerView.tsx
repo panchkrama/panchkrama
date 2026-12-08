@@ -151,6 +151,10 @@ export function FloorPlannerView({
   );
   const settings = snapshot.settings.find((s) => s.hospital_id === hospitalId);
   const isReadOnly = user.role === 'incharge' || user.role === 'district_officer';
+  const canRegisterPatients =
+    user.role === 'therapist' ||
+    user.role === 'nodal' ||
+    (user.role !== 'admin' && Boolean(user.can_register_patients));
 
   const activeDoctors = useMemo(
     () =>
@@ -556,8 +560,8 @@ export function FloorPlannerView({
         </div>
       )}
 
-      {/* Primary Register & Book Slot CTA for Therapist / Admin */}
-      {!isReadOnly && (
+      {/* Primary Register & Book Slot CTA — ONLY for Therapist / Registration Nodal (NOT Admin) */}
+      {canRegisterPatients && (
         <button
           type="button"
           onClick={() => {

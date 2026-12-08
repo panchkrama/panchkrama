@@ -123,6 +123,7 @@ export function AdminView({
   const [stRole, setStRole] = useState<UserRole>('therapist');
   const [stGender, setStGender] = useState<'male' | 'female' | 'na'>('male');
   const [stPhotoUrl, setStPhotoUrl] = useState<string | null>(null);
+  const [stCanRegister, setStCanRegister] = useState(false);
   const [stActive, setStActive] = useState(true);
 
   // Holiday State
@@ -321,6 +322,7 @@ export function AdminView({
     setStRole('therapist');
     setStGender('male');
     setStPhotoUrl(null);
+    setStCanRegister(false);
     setStActive(true);
     setStaffSheetOpen(true);
   }
@@ -333,6 +335,7 @@ export function AdminView({
     setStRole(u.role);
     setStGender(u.gender);
     setStPhotoUrl(u.photo_url ?? null);
+    setStCanRegister(Boolean(u.can_register_patients) || u.role === 'nodal');
     setStActive(u.is_active);
     setStaffSheetOpen(true);
   }
@@ -358,6 +361,7 @@ export function AdminView({
         role: stRole,
         gender: stGender,
         photo_url: stPhotoUrl,
+        can_register_patients: stRole === 'nodal' || (stRole !== 'admin' && stCanRegister),
         is_active: stActive,
       });
       await onRefresh();
@@ -977,7 +981,15 @@ export function AdminView({
                       )}
                     </p>
                     <p className="text-[11px] text-slate-500 tabular-nums">
-                      {st.role.toUpperCase()} • {st.gender.toUpperCase()} • {st.mobile} • PIN:{st.pin}
+                      {st.role === 'nodal' ? 'REG NODAL' : st.role.toUpperCase()} •{' '}
+                      {st.gender.toUpperCase()} • {st.mobile} • PIN:{st.pin}
+                      {st.role !== 'therapist' &&
+                        st.role !== 'admin' &&
+                        (st.role === 'nodal' || st.can_register_patients) && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 font-bold">
+                            Reg Nodal ✓
+                          </span>
+                        )}
                     </p>
                   </div>
                 </div>
@@ -1443,10 +1455,16 @@ export function AdminView({
           <div className="grid grid-cols-2 gap-2.5">
             <select
               value={stRole}
-              onChange={(e) => setStRole(e.target.value as UserRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as UserRole;
+                setStRole(nextRole);
+                if (nextRole === 'nodal') setStCanRegister(true);
+                if (nextRole === 'admin') setStCanRegister(false);
+              }}
               className="h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
             >
               <option value="therapist">Therapist / Sahayak</option>
+              <option value="nodal">Registration Nodal (पंजीकरण नोडल)</option>
               <option value="doctor">Doctor (AMO)</option>
               <option value="admin">Hospital Admin</option>
               <option value="incharge">Hospital In-Charge</option>
@@ -1462,6 +1480,26 @@ export function AdminView({
               <option value="na">N/A</option>
             </select>
           </div>
+
+          {(stRole === 'doctor' || stRole === 'incharge' || stRole === 'nodal') && (
+            <label className="flex items-start justify-between gap-2 p-3 rounded-xl bg-teal-50/70 border border-teal-200">
+              <div>
+                <span className="text-xs font-bold text-teal-950 block">
+                  Registration Nodal • मरीज़ पंजीकरण अधिकार
+                </span>
+                <span className="text-[10.5px] text-teal-800 block mt-0.5">
+                  केवल पंचकर्म सहायक और नोडल ही Register Patient देख सकेंगे (एडमिन नहीं)।
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={stRole === 'nodal' ? true : stCanRegister}
+                disabled={stRole === 'nodal'}
+                onChange={(e) => setStCanRegister(e.target.checked)}
+                className="w-5 h-5 accent-teal-700 shrink-0 mt-0.5"
+              />
+            </label>
+          )}
 
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
             <span className="text-xs font-bold text-slate-800">Active Staff Account</span>
@@ -1566,6 +1604,26 @@ export function AdminView({
               className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
             />
           </div>
+
+          {(stRole === 'doctor' || stRole === 'incharge' || stRole === 'nodal') && (
+            <label className="flex items-start justify-between gap-2 p-3 rounded-xl bg-teal-50/70 border border-teal-200">
+              <div>
+                <span className="text-xs font-bold text-teal-950 block">
+                  Registration Nodal • मरीज़ पंजीकरण अधिकार
+                </span>
+                <span className="text-[10.5px] text-teal-800 block mt-0.5">
+                  केवल पंचकर्म सहायक और नोडल ही Register Patient देख सकेंगे (एडमिन नहीं)।
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={stRole === 'nodal' ? true : stCanRegister}
+                disabled={stRole === 'nodal'}
+                onChange={(e) => setStCanRegister(e.target.checked)}
+                className="w-5 h-5 accent-teal-700 shrink-0 mt-0.5"
+              />
+            </label>
+          )}
 
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
             <span className="text-xs font-bold text-slate-800">Active in Rate List</span>

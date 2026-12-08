@@ -633,6 +633,7 @@ export async function saveStaffUser(input: {
   role: UserRole;
   gender: 'male' | 'female' | 'na';
   photo_url?: string | null;
+  can_register_patients?: boolean;
   is_active: boolean;
 }) {
   const cleanMobile = input.mobile.replace(/\D/g, '').slice(-10);
@@ -661,6 +662,8 @@ export async function saveStaffUser(input: {
         role: input.role,
         gender: input.gender,
         photo_url: input.photo_url ?? null,
+        can_register_patients:
+          input.role === 'nodal' || (input.role !== 'admin' && Boolean(input.can_register_patients)),
         is_active: input.is_active,
       })
       .eq('id', input.id);
@@ -675,6 +678,8 @@ export async function saveStaffUser(input: {
       role: input.role,
       gender: input.gender,
       photo_url: input.photo_url ?? null,
+      can_register_patients:
+        input.role === 'nodal' || (input.role !== 'admin' && Boolean(input.can_register_patients)),
       is_active: input.is_active,
     });
     if (error) throw new Error(error.message);

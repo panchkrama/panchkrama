@@ -1,4 +1,10 @@
-export type UserRole = 'admin' | 'doctor' | 'therapist' | 'incharge' | 'district_officer';
+export type UserRole =
+  | 'admin'
+  | 'doctor'
+  | 'therapist'
+  | 'nodal'
+  | 'incharge'
+  | 'district_officer';
 export type Gender = 'male' | 'female';
 export type StaffGender = 'male' | 'female' | 'na';
 export type TherapyCategory = 'long' | 'short' | 'doctor_procedure';
@@ -51,6 +57,7 @@ export interface User {
   role: UserRole;
   gender: StaffGender;
   photo_url?: string | null;
+  can_register_patients?: boolean;
   is_active: boolean;
   created_at?: string;
 }
