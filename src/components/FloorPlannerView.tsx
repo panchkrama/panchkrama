@@ -23,12 +23,14 @@ import {
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
   computeHospitalDailyWorkload,
+  computeUpcomingDaysSpace,
   findCompanionSlot,
   formatDisplayDate,
   formatMinutesAsHours,
   formatMonthLabel,
   formatSlotRangeDisplay,
   formatTime12h,
+  getBookedTimingsForDate,
   getHospitalHoursForMonth,
   getMonthKey,
   getRemainingPoolQuota,
@@ -105,8 +107,13 @@ export function FloorPlannerView({
   const [planStartDate, setPlanStartDate] = useState(today);
   const [planSlotTime, setPlanSlotTime] = useState('');
 
-  // Therapist Direct Patient Registration & Slot Booking Sheet
+  // Therapist Add Therapy Search Sheet + Direct Registration/Schedule Sheet
+  const [addTherapyOpen, setAddTherapyOpen] = useState(false);
+  const [addTherapySearch, setAddTherapySearch] = useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [regModalMode, setRegModalMode] = useState<'patient' | 'therapy'>('patient');
+  const [regMarkDay1Done, setRegMarkDay1Done] = useState(false);
+  const [regDay1PayMode, setRegDay1PayMode] = useState<PaymentMode>('cash');
   const [regNo, setRegNo] = useState('');
   const [regName, setRegName] = useState('');
   const [regAge, setRegAge] = useState('40');
@@ -241,17 +248,73 @@ export function FloorPlannerView({
     [selectedDate, hospitalId, settings, snapshot]
   );
 
+  const hospitalReferrals = useMemo(
+    () => snapshot.referrals.filter((r) => r.hospital_id === hospitalId),
+    [snapshot.referrals, hospitalId]
+  );
+
+  // Search results inside "Add Therapy" modal (by mobile, name, or serial / OPD Reg No.)
+  const addTherapyMatchedReferrals = useMemo(() => {
+    const q = addTherapySearch.trim().toLowerCase();
+    const list = hospitalReferrals.filter((r) => r.status !== 'dropped_absent');
+    const filtered = q
+      ? list.filter(
+          (r) =>
+            r.patient_name.toLowerCase().includes(q) ||
+            r.patient_mobile.includes(q) ||
+            (r.registration_no?.toLowerCase().includes(q) ?? false) ||
+            (therapyMap.get(r.therapy_id)?.name.toLowerCase().includes(q) ?? false)
+        )
+      : list;
+
+    return filtered
+      .sort((a, b) => {
+        const aToday = snapshot.sessions.some(
+          (s) => s.referral_id === a.id && s.scheduled_date === selectedDate && s.status === 'scheduled'
+        );
+        const bToday = snapshot.sessions.some(
+          (s) => s.referral_id === b.id && s.scheduled_date === selectedDate && s.status === 'scheduled'
+        );
+        if (aToday !== bToday) return aToday ? -1 : 1;
+        return (b.created_at ?? '').localeCompare(a.created_at ?? '');
+      })
+      .slice(0, 30);
+  }, [hospitalReferrals, addTherapySearch, therapyMap, snapshot.sessions, selectedDate]);
+
+  const regUpcomingSpace = useMemo(() => {
+    if (!registerOpen || !selectedRegTherapy) return [];
+    return computeUpcomingDaysSpace({
+      fromDateISO: getTodayISO(),
+      workingDaysCount: 10,
+      hospitalId,
+      gender: regGender,
+      category: selectedRegTherapy.category,
+      holidays: snapshot.holidays,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+  }, [registerOpen, selectedRegTherapy, hospitalId, regGender, snapshot, settings]);
+
+  const regDateBookedTimings = useMemo(() => {
+    if (!registerOpen) return [];
+    return getBookedTimingsForDate({
+      dateISO: regStartDate,
+      hospitalId,
+      gender: regGender,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+  }, [registerOpen, regStartDate, hospitalId, regGender, snapshot]);
+
   const activeRegDoctorId = regDoctorId || activeDoctors[0]?.id || '';
 
   const activeDateHours = getHospitalHoursForMonth(
     hospitalId,
     getMonthKey(selectedDate),
     snapshot.hospitalTimings
-  );
-
-  const hospitalReferrals = useMemo(
-    () => snapshot.referrals.filter((r) => r.hospital_id === hospitalId),
-    [snapshot.referrals, hospitalId]
   );
 
   const pendingPlanRefs = useMemo(
@@ -568,6 +631,14 @@ export function FloorPlannerView({
         patient_instructions: regInstructions,
       });
 
+      const day1Primary = res.createdSessions[0];
+      if (regMarkDay1Done && day1Primary) {
+        await markSessionCompleted(day1Primary.id, user.id, {
+          collectFee: selectedRegTherapy.rate > 0,
+          paymentMode: regDay1PayMode,
+        });
+      }
+
       let companionSummary: WhatsAppDispatchPayload['companionTherapy'];
       if (regAddSecond && selectedRegTherapy2) {
         if (!regCompanionPreview?.slot) {
@@ -593,6 +664,13 @@ export function FloorPlannerView({
           required_items: bp2.items,
           patient_instructions: regInstructions,
         });
+        const day1Companion = res2.createdSessions[0];
+        if (regMarkDay1Done && day1Companion) {
+          await markSessionCompleted(day1Companion.id, user.id, {
+            collectFee: selectedRegTherapy2.rate > 0,
+            paymentMode: regDay1PayMode,
+          });
+        }
         companionSummary = {
           therapyName: selectedRegTherapy2.name,
           durationMinutes: selectedRegTherapy2.duration_minutes,
@@ -611,6 +689,7 @@ export function FloorPlannerView({
       );
       await onRefresh();
       setRegisterOpen(false);
+      setRegMarkDay1Done(false);
       setRegNo('');
       setRegName('');
       setRegMobile('');
@@ -770,22 +849,42 @@ export function FloorPlannerView({
         </div>
       )}
 
-      {/* Primary Register & Book Slot CTA — ONLY for Therapist / Registration Nodal (NOT Admin) */}
+      {/* Dual Primary Actions for Panchakarma Therapist / Registration Nodal */}
       {canRegisterPatients && (
-        <button
-          type="button"
-          onClick={() => {
-            if (!regTherapyId && therapistTherapies[0]) setRegTherapyId(therapistTherapies[0].id);
-            if (!regDoctorId && activeDoctors[0]) setRegDoctorId(activeDoctors[0].id);
-            setRegSlotTime('');
-            setRegError('');
-            setRegisterOpen(true);
-          }}
-          className="w-full h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Register Patient &amp; Book Time Slot
-        </button>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setAddTherapySearch('');
+              setAddTherapyOpen(true);
+            }}
+            className="h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Add Therapy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!regTherapyId && therapistTherapies[0]) setRegTherapyId(therapistTherapies[0].id);
+              if (!regDoctorId && activeDoctors[0]) setRegDoctorId(activeDoctors[0].id);
+              setRegModalMode('patient');
+              setRegMarkDay1Done(false);
+              setRegNo('');
+              setRegName('');
+              setRegMobile('');
+              setRegStartDate(today);
+              setRegDays('7');
+              setRegSlotTime('');
+              setRegError('');
+              setRegisterOpen(true);
+            }}
+            className="h-12 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
+          >
+            <CalendarPlus className="w-4 h-4 shrink-0" />
+            <span>Add Patient</span>
+          </button>
+        </div>
       )}
 
       {/* Top Controls: Search + Gender Filter + Segmented Tabs + Hospital Hours Pill */}
@@ -1411,8 +1510,16 @@ export function FloorPlannerView({
       <SheetModal
         open={registerOpen}
         onClose={() => setRegisterOpen(false)}
-        title="Register Patient & Book Slot"
-        subtitle="Auto-allocates duration & hides booked slots outside hospital hours"
+        title={
+          regModalMode === 'therapy'
+            ? 'Add Therapy Entry • मैन्युअल / आज की एंट्री'
+            : 'Add & Schedule Patient • नया मरीज़ शेड्यूल करें'
+        }
+        subtitle={
+          regModalMode === 'therapy'
+            ? 'बिना शेड्यूल / पुराने मरीज़ या अतिरिक्त थेरेपी की एंट्री करें'
+            : 'प्लानर स्पेस व खाली समय देखकर तारीख और स्लॉट शेड्यूल करें'
+        }
       >
         <form onSubmit={handleTherapistRegisterSubmit} className="space-y-3.5">
           <div className="grid grid-cols-3 gap-2">
@@ -1568,9 +1675,75 @@ export function FloorPlannerView({
             </div>
           </div>
 
+          {/* Live Planner Space & Booked Status Overview (Remaining Space + Booked Till When) */}
+          {selectedRegTherapy && (
+            <div className="rounded-2xl bg-teal-50/70 border border-teal-200/80 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-extrabold text-teal-950 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-teal-700" />
+                  Planner Space ({regGender === 'male' ? 'Male' : 'Female'}{' '}
+                  {selectedRegTherapy.category === 'long' ? 'Long' : 'Short'})
+                </span>
+                <span className="text-[10px] font-bold text-teal-800">Tap date to pick start</span>
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {regUpcomingSpace.map((ds) => {
+                  const selected = ds.dateISO === regStartDate;
+                  const full = ds.freeCount <= 0;
+                  return (
+                    <button
+                      key={ds.dateISO}
+                      type="button"
+                      onClick={() => {
+                        setRegStartDate(ds.dateISO);
+                        setRegSlotTime('');
+                      }}
+                      className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-left text-[10px] tabular-nums transition-colors ${
+                        selected
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : full
+                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                            : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <p className="font-extrabold">{ds.shortLabel}</p>
+                      <p className={selected ? 'text-teal-100' : full ? 'text-rose-700' : 'text-emerald-700 font-bold'}>
+                        {full ? 'FULL' : `${ds.freeCount}/${ds.capacity} Free`}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="rounded-xl bg-white/90 border border-teal-100 px-2.5 py-1.5 text-[11px] text-slate-700">
+                {regDateBookedTimings.length === 0 ? (
+                  <p className="text-emerald-800 font-semibold">
+                    ✓ {formatDisplayDate(regStartDate)}: Full day space available (0 bookings yet)
+                  </p>
+                ) : (
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-slate-800">
+                      Booked on {formatDisplayDate(regStartDate)} (till{' '}
+                      {formatTime12h(
+                        regDateBookedTimings[regDateBookedTimings.length - 1].endHHmm
+                      )}
+                      ):
+                    </p>
+                    <p className="text-[10px] text-slate-500 line-clamp-2">
+                      {regDateBookedTimings
+                        .map((b) => `${b.slotLabel} (${b.patientName})`)
+                        .join(' • ')}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-slate-600">Days</label>
+              <label className="block text-xs font-semibold text-slate-600">
+                Duration (Days) &amp; Start Date • कितने दिन व कब से
+              </label>
               <div className="flex gap-1">
                 {['1', '3', '5', '7', '14'].map((d) => (
                   <button
@@ -1613,6 +1786,14 @@ export function FloorPlannerView({
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
               />
             </div>
+            {regPreview && regPreview.dates.length > 0 && (
+              <p className="text-[11px] font-bold text-teal-800 bg-teal-50/70 rounded-lg px-2.5 py-1.5 tabular-nums">
+                📅 Therapy Period:{' '}
+                {formatDisplayDate(regPreview.dates[0])} →{' '}
+                {formatDisplayDate(regPreview.dates[regPreview.dates.length - 1])} (
+                {regPreview.dates.length} working days)
+              </p>
+            )}
           </div>
 
           {/* Available Non-Overlapping Start Times (Already-booked hidden) */}
@@ -1728,6 +1909,49 @@ export function FloorPlannerView({
             />
           )}
 
+          {/* Option to immediately mark Day 1 completed (great for today's walk-in / manual entry) */}
+          {selectedRegTherapy && (
+            <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-2">
+              <label className="flex items-center justify-between cursor-pointer gap-2">
+                <div>
+                  <p className="text-xs font-bold text-emerald-950">
+                    Mark Today&apos;s Session Done Now (आज की थेरेपी एंट्री पूरी करें)
+                  </p>
+                  <p className="text-[10px] text-emerald-800">
+                    अगर मरीज़ ने आज थेरेपी करा ली है तो Day 1 तुरंत Completed मार्क होगा
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={regMarkDay1Done}
+                  onChange={(e) => setRegMarkDay1Done(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-700 shrink-0"
+                />
+              </label>
+              {regMarkDay1Done && selectedRegTherapy.rate > 0 && (
+                <div className="flex items-center gap-1.5 pt-1 border-t border-emerald-200/70">
+                  <span className="text-[10px] font-bold text-emerald-900 mr-1">
+                    Day 1 Fee (₹{selectedRegTherapy.rate}):
+                  </span>
+                  {(['cash', 'upi', 'receipt'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setRegDay1PayMode(m)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase border ${
+                        regDay1PayMode === m
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-white text-emerald-900 border-emerald-200'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={
@@ -1738,7 +1962,13 @@ export function FloorPlannerView({
             }
             className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
           >
-            {busyId === 'register' ? 'Booking...' : 'Register & Lock Time Slots'}
+            {busyId === 'register'
+              ? 'Saving...'
+              : regMarkDay1Done
+                ? 'Save Schedule & Mark Day 1 Done'
+                : regModalMode === 'therapy'
+                  ? 'Add Therapy & Schedule Slots'
+                  : 'Add Patient & Lock Time Slots'}
           </button>
         </form>
       </SheetModal>
@@ -2088,6 +2318,164 @@ export function FloorPlannerView({
             </button>
           </form>
         )}
+      </SheetModal>
+
+      {/* Add Therapy Modal — Search by Mobile/Name/Serial No OR Add Old/Unscheduled Patient Manually */}
+      <SheetModal
+        open={addTherapyOpen}
+        onClose={() => setAddTherapyOpen(false)}
+        title="Add Therapy • आज की थेरेपी एंट्री"
+        subtitle="मोबाइल नंबर, नाम या पर्चा/सीरियल नंबर से मरीज़ खोजें या पुराना मरीज़ मैन्युअली जोड़ें"
+      >
+        <div className="space-y-3.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={addTherapySearch}
+              onChange={(e) => setAddTherapySearch(e.target.value)}
+              placeholder="Search Mobile No, Patient Name, or Serial / Parcha No..."
+              className="w-full h-11 pl-9 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAddTherapyOpen(false);
+              if (!regTherapyId && therapistTherapies[0]) setRegTherapyId(therapistTherapies[0].id);
+              if (!regDoctorId && activeDoctors[0]) setRegDoctorId(activeDoctors[0].id);
+              setRegModalMode('therapy');
+              setRegMarkDay1Done(true);
+              setRegNo('');
+              setRegName('');
+              setRegMobile('');
+              setRegStartDate(selectedDate || today);
+              setRegDays('7');
+              setRegSlotTime('');
+              setRegError('');
+              setRegisterOpen(true);
+            }}
+            className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            Manual Entry (Unscheduled / Old Patient) • पुराना मरीज़ मैन्युअली जोड़ें
+          </button>
+
+          <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+            {addTherapyMatchedReferrals.length === 0 ? (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center text-xs text-slate-500">
+                No scheduled patient matched &ldquo;{addTherapySearch}&rdquo;. Use{' '}
+                <strong>Manual Entry</strong> above to add them directly.
+              </div>
+            ) : (
+              addTherapyMatchedReferrals.map((ref) => {
+                const th = therapyMap.get(ref.therapy_id);
+                const doc = userMap.get(ref.doctor_id);
+                const refSessions = snapshot.sessions
+                  .filter((s) => s.referral_id === ref.id && s.status !== 'cancelled')
+                  .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
+                const doneCount = refSessions.filter((s) => s.status === 'completed').length;
+                const todaySes = refSessions.find(
+                  (s) => s.scheduled_date === selectedDate && s.status === 'scheduled'
+                );
+                const nextScheduledSes =
+                  todaySes ?? refSessions.find((s) => s.status === 'scheduled');
+                const firstDate = refSessions[0]?.scheduled_date;
+                const lastDate = refSessions[refSessions.length - 1]?.scheduled_date;
+
+                return (
+                  <div
+                    key={ref.id}
+                    className="rounded-2xl bg-white border border-slate-200 p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-extrabold text-slate-900">
+                            {ref.patient_name}
+                          </p>
+                          {ref.registration_no && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
+                              #{ref.registration_no}
+                            </span>
+                          )}
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                            {ref.age}
+                            {ref.gender === 'male' ? 'M' : 'F'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-teal-800 mt-0.5">
+                          {th?.name} • {doneCount}/{ref.total_days} days
+                          {firstDate && lastDate
+                            ? ` (${formatDisplayDate(firstDate)} – ${formatDisplayDate(lastDate)})`
+                            : ''}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Mob: {ref.patient_mobile} • Dr. {doc?.name ?? 'Doctor'}
+                        </p>
+                      </div>
+                      {todaySes && (
+                        <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+                          Scheduled Today
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2">
+                      {nextScheduledSes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddTherapyOpen(false);
+                            openCompleteSheet(nextScheduledSes, ref);
+                          }}
+                          className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {todaySes
+                            ? `Done Today (Day ${todaySes.day_number})`
+                            : `Done Day ${nextScheduledSes.day_number} (${formatDisplayDate(nextScheduledSes.scheduled_date)})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTherapyOpen(false);
+                          if (th) {
+                            setRegTherapyId(th.id);
+                            const bp = getTherapyBlueprint(th.name, th);
+                            setRegOil(isNoneOil(bp.defaultOil) ? '' : bp.defaultOil);
+                            setRegItems(bp.items);
+                          } else if (therapistTherapies[0]) {
+                            setRegTherapyId(therapistTherapies[0].id);
+                          }
+                          setRegModalMode('therapy');
+                          setRegMarkDay1Done(true);
+                          setRegNo(ref.registration_no ?? '');
+                          setRegName(ref.patient_name);
+                          setRegAge(String(ref.age));
+                          setRegGender(ref.gender);
+                          setRegMobile(ref.patient_mobile);
+                          setRegDoctorId(ref.doctor_id);
+                          setRegStartDate(selectedDate || today);
+                          setRegDays('1');
+                          setRegSlotTime('');
+                          setRegError('');
+                          setRegisterOpen(true);
+                        }}
+                        className="flex-1 h-9 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        + Add Therapy Sitting
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </SheetModal>
 
       {/* 1-Tap Instant WhatsApp Dispatch Modal */}

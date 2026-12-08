@@ -791,3 +791,141 @@ export function findCompanionSlot(params: {
 
   return candidates[0];
 }
+
+export interface DaySpaceSummary {
+  dateISO: string;
+  shortLabel: string;
+  bookedCount: number;
+  capacity: number;
+  freeCount: number;
+  bookedMinutes: number;
+  targetMinutes: number;
+}
+
+export function computeUpcomingDaysSpace(params: {
+  fromDateISO: string;
+  workingDaysCount?: number;
+  hospitalId: string;
+  gender: Gender;
+  category: 'long' | 'short';
+  holidays: Holiday[];
+  settings: SystemSettings | undefined;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+}): DaySpaceSummary[] {
+  const {
+    fromDateISO,
+    workingDaysCount = 10,
+    hospitalId,
+    gender,
+    category,
+    holidays,
+    settings,
+    sessions,
+    referrals,
+    therapies,
+  } = params;
+
+  const refMap = new Map(referrals.map((r) => [r.id, r]));
+  const thMap = new Map(therapies.map((t) => [t.id, t]));
+  const capacity = getDailyPoolCapacity(settings, gender, category);
+  const poolTherapists = Math.max(
+    1,
+    gender === 'male'
+      ? settings?.active_male_therapists ?? 1
+      : settings?.active_female_therapists ?? 1
+  );
+  const targetMinutes = poolTherapists * THERAPIST_TARGET_MINUTES_PER_DAY;
+
+  const out: DaySpaceSummary[] = [];
+  let cursor = fromDateISO;
+  let guard = 0;
+
+  while (out.length < workingDaysCount && guard < 45) {
+    guard++;
+    const hCheck = isHolidayOrSunday(cursor, holidays, hospitalId);
+    if (!hCheck.blocked) {
+      const bookedCount = getBookedSlotCountForDate(
+        cursor,
+        hospitalId,
+        gender,
+        category,
+        sessions,
+        referrals,
+        therapies
+      );
+      let bookedMinutes = 0;
+      for (const s of sessions) {
+        if (s.hospital_id !== hospitalId || s.scheduled_date !== cursor) continue;
+        if (s.status !== 'scheduled' && s.status !== 'completed') continue;
+        const r = refMap.get(s.referral_id);
+        if (!r || r.gender !== gender) continue;
+        const th = thMap.get(r.therapy_id);
+        if (!th || th.performed_by === 'doctor') continue;
+        bookedMinutes += th.duration_minutes;
+      }
+      const [y, m, d] = cursor.split('-').map(Number);
+      const shortLabel = new Date(y, m - 1, d).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+      });
+      out.push({
+        dateISO: cursor,
+        shortLabel,
+        bookedCount,
+        capacity,
+        freeCount: Math.max(0, capacity - bookedCount),
+        bookedMinutes,
+        targetMinutes,
+      });
+    }
+    cursor = addDaysISO(cursor, 1);
+  }
+
+  return out;
+}
+
+export interface BookedSlotItem {
+  sessionId: string;
+  patientName: string;
+  therapyName: string;
+  slotLabel: string;
+  startHHmm: string;
+  endHHmm: string;
+}
+
+export function getBookedTimingsForDate(params: {
+  dateISO: string;
+  hospitalId: string;
+  gender: Gender;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+}): BookedSlotItem[] {
+  const { dateISO, hospitalId, gender, sessions, referrals, therapies } = params;
+  const refMap = new Map(referrals.map((r) => [r.id, r]));
+  const thMap = new Map(therapies.map((t) => [t.id, t]));
+  const list: BookedSlotItem[] = [];
+
+  for (const s of sessions) {
+    if (s.hospital_id !== hospitalId || s.scheduled_date !== dateISO) continue;
+    if (s.status !== 'scheduled' && s.status !== 'completed') continue;
+    if (!s.slot_time || !s.slot_time.includes('-')) continue;
+    const ref = refMap.get(s.referral_id);
+    if (!ref || ref.gender !== gender) continue;
+    const th = thMap.get(ref.therapy_id);
+    if (!th || th.performed_by === 'doctor') continue;
+    const [startHHmm, endHHmm] = s.slot_time.split('-').map((x) => x.trim());
+    list.push({
+      sessionId: s.id,
+      patientName: ref.patient_name,
+      therapyName: th.name,
+      slotLabel: formatSlotRangeDisplay(s.slot_time),
+      startHHmm,
+      endHHmm,
+    });
+  }
+
+  return list.sort((a, b) => a.startHHmm.localeCompare(b.startHHmm));
+}

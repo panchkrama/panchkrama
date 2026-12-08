@@ -1051,6 +1051,7 @@ export async function createReferral(input: {
   quotaMonthUsed: string;
   rolledOverToNextMonth: boolean;
   scheduledDates: string[];
+  createdSessions: TherapySession[];
 }> {
   const cleanPatientMobile = input.patient_mobile.replace(/\D/g, '').slice(-10);
   if (cleanPatientMobile.length !== 10) {
@@ -1209,6 +1210,7 @@ export async function createReferral(input: {
     quotaMonthUsed: targetMonth,
     rolledOverToNextMonth,
     scheduledDates: newSessions.map((s) => s.scheduled_date),
+    createdSessions: newSessions,
   };
 }
 
