@@ -264,7 +264,7 @@ export function PanchkramApp() {
     doctor: 'Doctor',
     therapist: 'Therapist',
     incharge: 'In-Charge',
-    district_officer: 'District Officer',
+    district_officer: 'DAUO',
   };
 
   return (
@@ -335,7 +335,7 @@ export function PanchkramApp() {
                   </span>
                   <div className="min-w-0">
                     <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
-                      DO ORDER • {order.title}
+                      DAUO ORDER • {order.title}
                     </p>
                     <p className="text-xs font-semibold text-slate-900 mt-0.5 leading-snug">
                       {order.message}

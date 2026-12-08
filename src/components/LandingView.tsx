@@ -322,7 +322,7 @@ export function LandingView({
               }`}
             >
               <Users className="w-3.5 h-3.5 text-teal-700" />
-              DO
+              DAUO
             </button>
           </div>
 
@@ -384,7 +384,7 @@ export function LandingView({
                   : loginType === 'admin'
                     ? 'Admin Sign In'
                     : loginType === 'do'
-                      ? 'DO Sign In'
+                      ? 'DAUO Sign In'
                       : 'Staff Sign In'}
               <ChevronRight className="w-4 h-4" />
             </button>

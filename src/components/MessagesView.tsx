@@ -104,7 +104,7 @@ export function MessagesView({
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)
         ) {
-          addStaff(u, 'District Officer (DO)');
+          addStaff(u, 'District Ayurvedic & Unani Officer (DAUO)');
         }
       }
     } else if (user.role === 'doctor') {
@@ -136,7 +136,7 @@ export function MessagesView({
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)
         ) {
-          addStaff(u, 'District Officer (DO)');
+          addStaff(u, 'District Ayurvedic & Unani Officer (DAUO)');
         }
       }
     } else if (user.role === 'therapist') {
@@ -151,7 +151,7 @@ export function MessagesView({
           u.role === 'district_officer' &&
           districtHospitals.some((dh) => dh.id === u.hospital_id)
         ) {
-          addStaff(u, 'District Officer (DO)');
+          addStaff(u, 'District Ayurvedic & Unani Officer (DAUO)');
         }
       }
     }
@@ -237,7 +237,7 @@ export function MessagesView({
         <div className="ios-card p-4 space-y-3 border-amber-200/80">
           <h3 className="text-[14px] font-extrabold text-slate-900 flex items-center gap-1.5">
             <Megaphone className="w-4 h-4 text-amber-600" />
-            Send DO Flash Order • डीओ आदेश जारी करें
+            Send DAUO Flash Order • डीएयूओ आदेश जारी करें
           </h3>
           <form onSubmit={handleSendDoOrder} className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
@@ -267,7 +267,7 @@ export function MessagesView({
               required
               value={orderMsg}
               onChange={(e) => setOrderMsg(e.target.value)}
-              placeholder="Write official DO directive (flashes at top for all employees on login)..."
+              placeholder="Write official DAUO directive (flashes at top for all employees on login)..."
               className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
             />
             <button

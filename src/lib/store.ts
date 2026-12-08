@@ -206,19 +206,19 @@ export async function loginWithMobileAndPin(
   if (loginType === 'admin' && found.role !== 'admin') {
     return {
       user: null,
-      error: 'This is not a Hospital Admin account. Switch to User or DO Login.',
+      error: 'This is not a Hospital Admin account. Switch to Staff or DAUO Login.',
     };
   }
   if (loginType === 'do' && found.role !== 'district_officer') {
     return {
       user: null,
-      error: 'This is not a District Officer (DO) account. Switch to User or Admin Login.',
+      error: 'This is not a DAUO account. Switch to Staff or Admin Login.',
     };
   }
   if (loginType === 'user' && (found.role === 'admin' || found.role === 'district_officer')) {
     return {
       user: null,
-      error: `This is a ${found.role === 'admin' ? 'Hospital Admin' : 'DO'} account. Please select the matching tab.`,
+      error: `This is a ${found.role === 'admin' ? 'Hospital Admin' : 'DAUO'} account. Please select the matching tab.`,
     };
   }
   return { user: found };

@@ -884,7 +884,7 @@ export function AdminView({
             className="w-full h-11 rounded-2xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
-            Add Staff (Doctor / Therapist / In-Charge / District Officer)
+            Add Staff (Doctor / Therapist / In-Charge / DAUO)
           </button>
 
           <div className="ios-card divide-y divide-slate-100">
@@ -1337,7 +1337,7 @@ export function AdminView({
               <option value="doctor">Doctor (AMO)</option>
               <option value="admin">Hospital Admin</option>
               <option value="incharge">Hospital In-Charge</option>
-              <option value="district_officer">District Officer</option>
+              <option value="district_officer">DAUO (District Officer)</option>
             </select>
             <select
               value={stGender}
