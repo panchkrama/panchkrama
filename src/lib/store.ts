@@ -126,7 +126,7 @@ export function setStoredSessionUserId(userId: string | null) {
 export async function loginWithMobileAndPin(
   mobile: string,
   pin: string,
-  loginType: 'admin' | 'staff'
+  loginType: 'user' | 'admin' | 'do'
 ): Promise<{ user: User | null; error?: string }> {
   const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
   if (cleanMobile.length !== 10 || !/^\d{4}$/.test(pin)) {
@@ -149,13 +149,19 @@ export async function loginWithMobileAndPin(
   if (loginType === 'admin' && found.role !== 'admin') {
     return {
       user: null,
-      error: 'This account is a Staff/User account. Switch to User Login.',
+      error: 'This is not a Hospital Admin account. Switch to User or DO Login.',
     };
   }
-  if (loginType === 'staff' && found.role === 'admin') {
+  if (loginType === 'do' && found.role !== 'district_officer') {
     return {
       user: null,
-      error: 'This is a Hospital Admin account. Switch to Admin Login.',
+      error: 'This is not a District Officer (DO) account. Switch to User or Admin Login.',
+    };
+  }
+  if (loginType === 'user' && (found.role === 'admin' || found.role === 'district_officer')) {
+    return {
+      user: null,
+      error: `This is a ${found.role === 'admin' ? 'Hospital Admin' : 'DO'} account. Please select the matching tab.`,
     };
   }
   return { user: found };
@@ -455,6 +461,20 @@ export async function bulkImportTherapies(
   if (error) throw new Error(error.message);
 }
 
+export async function bulkUpdateCategoryDuration(
+  hospitalId: string,
+  category: 'long' | 'short',
+  durationMinutes: number
+) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('therapies_master')
+    .update({ duration_minutes: Math.max(5, durationMinutes) })
+    .eq('hospital_id', hospitalId)
+    .eq('category', category);
+  if (error) throw new Error(error.message);
+}
+
 export async function createReferral(input: {
   hospital_id: string;
   patient_name: string;
@@ -605,7 +625,8 @@ export async function createReferral(input: {
 
 export async function planReferralSlots(
   referralId: string,
-  startDateISO: string
+  startDateISO: string,
+  slotTime?: string
 ): Promise<{ dates: string[]; skippedNotes: string[] }> {
   const snap = await loadSnapshot();
   const ref = snap.referrals.find((r) => r.id === referralId);
@@ -645,6 +666,7 @@ export async function planReferralSlots(
     scheduled_date: dt,
     performed_by_user_id: null,
     status: 'scheduled',
+    slot_time: slotTime ?? '',
     daily_fee_amount: therapy.rate,
     is_fee_paid: therapy.rate === 0,
     payment_mode: 'none',

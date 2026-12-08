@@ -87,6 +87,7 @@ export interface TherapySession {
   scheduled_date: string; // YYYY-MM-DD
   performed_by_user_id?: string | null;
   status: SessionStatus;
+  slot_time?: string;
   daily_fee_amount: number;
   is_fee_paid: boolean;
   payment_mode: PaymentMode;

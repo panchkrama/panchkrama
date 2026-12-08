@@ -17,14 +17,13 @@ import {
   loadSnapshot,
   setStoredSessionUserId,
 } from '@/lib/store';
-import { GalleryPhoto, Hospital, PanchkramDataSnapshot, User } from '@/lib/types';
+import { GalleryPhoto, PanchkramDataSnapshot, User } from '@/lib/types';
 import { AdminView } from './AdminView';
 import { DoctorPortalView } from './DoctorPortalView';
 import { FloorPlannerView } from './FloorPlannerView';
 import { HomeDashboard } from './HomeDashboard';
 import { InstallAppBanner } from './InstallAppBanner';
 import { LandingView } from './LandingView';
-import { LoginView } from './LoginView';
 import { ReportsView } from './ReportsView';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 
@@ -32,14 +31,8 @@ type NavTabId = 'home' | 'floor' | 'doctor' | 'reports' | 'admin';
 
 export function PanchkramApp() {
   const [snapshot, setSnapshot] = useState<PanchkramDataSnapshot>(emptySnapshot());
-  const [publicHospitals, setPublicHospitals] = useState<Hospital[]>([]);
   const [publicGallery, setPublicGallery] = useState<GalleryPhoto[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [unauthScreen, setUnauthScreen] = useState<'landing' | 'login'>('landing');
-  const [loginPreset, setLoginPreset] = useState<{
-    type: 'admin' | 'staff';
-    openCreate: boolean;
-  }>({ type: 'staff', openCreate: false });
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [hospitalFilter, setHospitalFilter] = useState<string>('ALL_DISTRICT');
   const [adminSelectedHospitalId, setAdminSelectedHospitalId] = useState<string>('');
@@ -48,7 +41,6 @@ export function PanchkramApp() {
   const refreshData = useCallback(async () => {
     const data = await loadSnapshot();
     setSnapshot(data);
-    setPublicHospitals(data.hospitals);
     setPublicGallery(data.galleryPhotos);
     const savedId = getStoredSessionUserId();
     if (savedId) {
@@ -76,7 +68,6 @@ export function PanchkramApp() {
           const data = await loadSnapshot();
           if (cancelled) return;
           setSnapshot(data);
-          setPublicHospitals(data.hospitals);
           setPublicGallery(data.galleryPhotos);
           const found = data.users.find((u) => u.id === savedId && u.is_active) ?? null;
           setCurrentUser(found);
@@ -89,7 +80,6 @@ export function PanchkramApp() {
         } else {
           const pub = await loadPublicLandingData();
           if (cancelled) return;
-          setPublicHospitals(pub.hospitals);
           setPublicGallery(pub.galleryPhotos);
         }
       } catch {
@@ -119,10 +109,8 @@ export function PanchkramApp() {
     setStoredSessionUserId(null);
     setCurrentUser(null);
     setActiveTab('home');
-    setUnauthScreen('landing');
     try {
       const pub = await loadPublicLandingData();
-      setPublicHospitals(pub.hospitals);
       setPublicGallery(pub.galleryPhotos);
     } catch {
       // ignore
@@ -159,33 +147,18 @@ export function PanchkramApp() {
   }
 
   if (!currentUser) {
-    if (unauthScreen === 'landing') {
-      return (
-        <>
-          <LandingView
-            hospitals={publicHospitals}
-            galleryPhotos={publicGallery}
-            onGoLogin={(type = 'staff', openCreate = false) => {
-              setLoginPreset({ type, openCreate });
-              setUnauthScreen('login');
-            }}
-          />
-          <div className="fixed bottom-3 left-0 right-0 z-50 pointer-events-none">
-            <div className="pointer-events-auto">
-              <InstallAppBanner />
-            </div>
-          </div>
-        </>
-      );
-    }
     return (
-      <LoginView
-        hospitalsCount={publicHospitals.length}
-        initialLoginType={loginPreset.type}
-        initialOpenCreateHospital={loginPreset.openCreate}
-        onBackHome={() => setUnauthScreen('landing')}
-        onAuthenticated={handleAuthenticated}
-      />
+      <>
+        <LandingView
+          galleryPhotos={publicGallery}
+          onAuthenticated={handleAuthenticated}
+        />
+        <div className="fixed bottom-3 left-0 right-0 z-50 pointer-events-none">
+          <div className="pointer-events-auto">
+            <InstallAppBanner />
+          </div>
+        </div>
+      </>
     );
   }
 

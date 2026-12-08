@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   scheduled_date DATE NOT NULL,
   performed_by_user_id UUID REFERENCES users(id),
   status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'absent', 'cancelled')),
+  slot_time TEXT DEFAULT '',
   daily_fee_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
   is_fee_paid BOOLEAN NOT NULL DEFAULT false,
   payment_mode TEXT DEFAULT 'none' CHECK (payment_mode IN ('none', 'cash', 'upi', 'receipt')),
@@ -112,6 +113,10 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   remarks TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Idempotent column upgrades for live migrations
+ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS slot_time TEXT DEFAULT '';
+ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS created_by_mobile TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);

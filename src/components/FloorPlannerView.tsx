@@ -66,6 +66,7 @@ export function FloorPlannerView({
   // Plan Consecutive Dates Sheet
   const [planningRef, setPlanningRef] = useState<PatientReferral | null>(null);
   const [planStartDate, setPlanStartDate] = useState(today);
+  const [planSlotTime, setPlanSlotTime] = useState('09:30 AM');
 
   // Payment / Complete Sheet
   const [payingTarget, setPayingTarget] = useState<{
@@ -213,7 +214,7 @@ export function FloorPlannerView({
     if (!planningRef) return;
     setBusyId(planningRef.id);
     try {
-      const res = await planReferralSlots(planningRef.id, planStartDate);
+      const res = await planReferralSlots(planningRef.id, planStartDate, planSlotTime);
       await onRefresh();
       setPlanningRef(null);
       showToast('ok', `Blocked ${res.dates.length} consecutive working slots for ${planningRef.patient_name}.`);
@@ -592,8 +593,9 @@ export function FloorPlannerView({
                       </p>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12px] text-slate-500 tabular-nums">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                          <Clock className="w-3.5 h-3.5 text-teal-700" />
+                          {ses.slot_time ? `${ses.slot_time} • ` : ''}
                           {th.duration_minutes} mins
                         </span>
                         <span>
@@ -759,16 +761,30 @@ export function FloorPlannerView({
       >
         {planningRef && planPreview && (
           <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Start Date • प्रारंभ तिथि
-              </label>
-              <input
-                type="date"
-                value={planStartDate}
-                onChange={(e) => setPlanStartDate(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold tabular-nums"
-              />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Start Date • प्रारंभ तिथि
+                </label>
+                <input
+                  type="date"
+                  value={planStartDate}
+                  onChange={(e) => setPlanStartDate(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Slot Time • समय
+                </label>
+                <input
+                  type="text"
+                  value={planSlotTime}
+                  onChange={(e) => setPlanSlotTime(e.target.value)}
+                  placeholder="09:30 AM"
+                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
+                />
+              </div>
             </div>
 
             <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2">

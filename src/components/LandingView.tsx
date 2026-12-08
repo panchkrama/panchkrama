@@ -1,300 +1,492 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Award,
   Building2,
-  CalendarCheck2,
+  ChevronLeft,
   ChevronRight,
-  Database,
-  ImagePlus,
-  LogIn,
+  Lock,
+  Phone,
   PlusCircle,
   ShieldCheck,
-  Sparkles,
-  Stethoscope,
+  Upload,
+  UserCheck,
+  Users,
 } from 'lucide-react';
-import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { GalleryPhoto, Hospital } from '@/lib/types';
+import { createHospitalAndAdmin, loginWithMobileAndPin } from '@/lib/store';
+import { isSupabaseConfigured, uploadAssetFile } from '@/lib/supabase/client';
+import { GalleryPhoto, Hospital, User } from '@/lib/types';
 import { PanchkramLogo } from './ui/PanchkramLogo';
+import { SheetModal } from './ui/SheetModal';
 
 interface LandingViewProps {
-  hospitals: Hospital[];
   galleryPhotos: GalleryPhoto[];
-  onGoLogin: (loginType?: 'admin' | 'staff', openCreateHospital?: boolean) => void;
+  onAuthenticated: (user: User) => Promise<void> | void;
 }
 
-const DEFAULT_SHOWCASE_CARDS = [
+const CURATED_PANCHAKARMA_SLIDES = [
   {
+    id: 'slide-shirodhara',
+    image_url: '/images/gallery/shirodhara.jpg',
     title: 'Shirodhara • शिरोधारा',
-    subtitle: '45 mins Long Therapy • Stress & Neuro-care',
-    tag: 'Panchakarma',
+    tag: 'Long • 45 mins',
   },
   {
-    title: 'Abhyanga & Swedana • अभ्यंग स्वेदन',
-    subtitle: '45–60 mins • Full Body Rejuvenation',
-    tag: 'Long Therapy',
+    id: 'slide-abhyanga',
+    image_url: '/images/gallery/abhyanga.jpg',
+    title: 'Abhyanga • अभ्यंग',
+    tag: 'Long • 45 mins',
   },
   {
-    title: 'Kati & Janu Vasti • कटि / जानु बस्ति',
-    subtitle: '30 mins • Spine & Joint Pain Relief',
-    tag: 'Short Therapy',
+    id: 'slide-kativasti',
+    image_url: '/images/gallery/kativasti.jpg',
+    title: 'Kativasti • कटिबस्ति',
+    tag: 'Short • 30 mins',
   },
   {
-    title: 'Agnikarma & Jalauka • अग्निकर्म / जलौका',
-    subtitle: 'Doctor-Performed Clinical Procedures',
-    tag: 'Doctor Only',
+    id: 'slide-potli',
+    image_url: '/images/gallery/patra-pinda-sweda.jpg',
+    title: 'Patra Pinda Sweda • पत्र पिण्ड स्वेद',
+    tag: 'Long • 45 mins',
+  },
+  {
+    id: 'slide-swedana',
+    image_url: '/images/gallery/swedana-suite.jpg',
+    title: 'Bashpa Swedana • बाष्प स्वेदन',
+    tag: 'AYUSH Suite',
   },
 ];
 
-export function LandingView({
-  hospitals,
-  galleryPhotos,
-  onGoLogin,
-}: LandingViewProps) {
+export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps) {
+  const slides = useMemo(() => {
+    const customSlides = galleryPhotos.map((g) => ({
+      id: g.id,
+      image_url: g.image_url,
+      title: g.title,
+      tag: g.caption || 'Panchakarma',
+    }));
+    return customSlides.length > 0
+      ? [...customSlides, ...CURATED_PANCHAKARMA_SLIDES]
+      : CURATED_PANCHAKARMA_SLIDES;
+  }, [galleryPhotos]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [loginType, setLoginType] = useState<'user' | 'admin' | 'do'>('user');
+  const [mobile, setMobile] = useState('');
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // Create New Hospital Sheet
+  const [showOnboard, setShowOnboard] = useState(false);
+  const [hospName, setHospName] = useState('');
+  const [district, setDistrict] = useState('');
+  const [address, setAddress] = useState('');
+  const [adminName, setAdminName] = useState('');
+  const [adminMobile, setAdminMobile] = useState('');
+  const [adminPin, setAdminPin] = useState('');
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [onboardError, setOnboardError] = useState('');
+  const [onboardLoading, setOnboardLoading] = useState(false);
+
   const supabaseReady = isSupabaseConfigured();
 
+  // Auto-slide Airbnb-style photo showcase every 3.5 seconds
+  useEffect(() => {
+    if (slides.length <= 1) return;
+    const id = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % slides.length);
+    }, 3500);
+    return () => window.clearInterval(id);
+  }, [slides.length]);
+
+  const currentSlide = slides[activeIndex % slides.length] ?? slides[0];
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await loginWithMobileAndPin(mobile, pin, loginType);
+      if (!res.user) {
+        setError(res.error || 'Invalid Mobile Number or 4-Digit PIN');
+      } else {
+        await onAuthenticated(res.user);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateHospital(e: React.FormEvent) {
+    e.preventDefault();
+    setOnboardError('');
+    setOnboardLoading(true);
+    try {
+      let logoUrl: string | null = null;
+      if (logoFile) {
+        logoUrl = await uploadAssetFile('hospital-logos', logoFile, 'hosp-logo');
+      }
+      const { user }: { user: User; hospital: Hospital } = await createHospitalAndAdmin({
+        hospitalName: hospName,
+        district,
+        address,
+        logoUrl,
+        adminName,
+        mobile: adminMobile,
+        pin: adminPin,
+      });
+      setShowOnboard(false);
+      await onAuthenticated(user);
+    } catch (err) {
+      setOnboardError(err instanceof Error ? err.message : 'Unable to create hospital');
+    } finally {
+      setOnboardLoading(false);
+    }
+  }
+
   return (
-    <div className="min-h-dvh flex flex-col bg-[#F2F4F4]">
-      {/* Sticky iOS Public Header */}
-      <header className="sticky top-0 z-40 backdrop-blur-xl bg-white/85 border-b border-black/[0.06]">
-        <div className="max-w-2xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="min-h-dvh flex flex-col bg-[#F7F8F8]">
+      {/* Minimal Airbnb-Style Top Bar */}
+      <header className="sticky top-0 z-40 backdrop-blur-xl bg-white/85 border-b border-black/[0.05]">
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
             <PanchkramLogo size="sm" />
-            <div className="min-w-0">
-              <p className="text-[14px] font-extrabold text-slate-900 truncate leading-tight">
+            <div>
+              <p className="text-[15px] font-extrabold text-slate-900 leading-none">
                 पंचक्रम <span className="font-semibold text-teal-800">PanchKram</span>
               </p>
-              <p className="text-[10px] font-semibold text-slate-500 truncate">
-                AYUSH Hospital Panchakarma Portal
+              <p className="text-[10px] font-medium text-slate-500 mt-0.5">
+                AYUSH Panchakarma Portal
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => onGoLogin('staff', false)}
-            className="h-9 px-3.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shrink-0"
+            onClick={() => setShowOnboard(true)}
+            className="h-9 px-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors shrink-0"
           >
-            <LogIn className="w-3.5 h-3.5" />
-            Login
+            <PlusCircle className="w-3.5 h-3.5" />
+            Add Hospital
           </button>
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-5 pb-28 space-y-5">
-        {!supabaseReady && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
-            <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">Supabase Connection Required</p>
-              <p className="text-[11px] text-amber-800 mt-0.5">
-                Configure <code>NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
-                <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in Vercel / <code>.env.local</code> to
-                enable hospital creation, PIN login, and live database sync.
-              </p>
-            </div>
-          </div>
-        )}
+      <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-4 pb-28 space-y-4">
+        {/* Airbnb-Style Auto-Sliding Panchakarma Photo Showcase */}
+        <section aria-label="Panchakarma Photo Showcase" className="relative">
+          <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] rounded-[24px] overflow-hidden shadow-[0_12px_36px_rgba(15,23,42,0.10)] bg-slate-200">
+            <img
+              key={currentSlide.id}
+              src={currentSlide.image_url}
+              alt={currentSlide.title}
+              className="w-full h-full object-cover transition-opacity duration-500"
+            />
 
-        {/* Hero Card */}
-        <section className="ios-card p-5 text-center space-y-4">
-          <PanchkramLogo size="lg" />
+            {/* Soft bottom vignette */}
+            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
 
-          <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[11px] font-bold">
-              <Sparkles className="w-3 h-3" />
-              Mobile-First AYUSH Clinical PWA
-            </span>
-            <h1 className="text-[22px] font-extrabold tracking-tight text-slate-900 leading-snug">
-              AYUSH Hospital Panchakarma &amp; Quota Management
-            </h1>
-            <p className="text-[13px] text-slate-600 leading-relaxed">
-              आयुष चिकित्सालय पंचकर्म एवं कोटा प्रबंधन प्रणाली — Built for OPD Doctors, Male &amp;
-              Female Panchakarma Therapists, Hospital Admins, and District AYUSH Officers.
-            </p>
-          </div>
-
-          {/* Primary Actions: Admin/User Login + Create New Hospital */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => onGoLogin('staff', false)}
-              className="h-12 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-            >
-              <LogIn className="w-4 h-4" />
-              Staff / Admin Login
-            </button>
-            <button
-              type="button"
-              onClick={() => onGoLogin('admin', true)}
-              className="h-12 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-            >
-              <PlusCircle className="w-4 h-4" />
-              Create New Hospital
-            </button>
-          </div>
-        </section>
-
-        {/* Panchakarma Gallery Section */}
-        <section className="space-y-2.5">
-          <div className="px-1 flex items-center justify-between">
-            <div>
-              <h2 className="text-[14px] font-extrabold text-slate-900">
-                Panchakarma Gallery • पंचकर्म झलकियाँ
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                {galleryPhotos.length > 0
-                  ? 'Uploaded directly from connected AYUSH Hospitals'
-                  : 'Admins can upload live hospital & Panchakarma therapy photos after login'}
-              </p>
-            </div>
-            <ImagePlus className="w-4 h-4 text-teal-700" />
-          </div>
-
-          {galleryPhotos.length > 0 ? (
-            <div className="grid grid-cols-2 gap-3">
-              {galleryPhotos.map((photo) => (
-                <div key={photo.id} className="ios-card overflow-hidden">
-                  <img
-                    src={photo.image_url}
-                    alt={photo.title}
-                    className="w-full h-36 object-cover bg-slate-100"
-                  />
-                  <div className="p-3">
-                    <p className="text-xs font-bold text-slate-900 truncate">{photo.title}</p>
-                    {photo.caption && (
-                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {photo.caption}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              {DEFAULT_SHOWCASE_CARDS.map((card) => (
-                <div
-                  key={card.title}
-                  className="ios-card p-3.5 space-y-1.5 bg-gradient-to-br from-white to-teal-50/40"
-                >
-                  <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
-                    {card.tag}
-                  </span>
-                  <p className="text-[13px] font-bold text-slate-900 leading-snug">
-                    {card.title}
-                  </p>
-                  <p className="text-[11px] text-slate-500 leading-snug">{card.subtitle}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* About Key Capabilities */}
-        <section className="space-y-2.5">
-          <h2 className="px-1 text-[14px] font-extrabold text-slate-900">
-            How पंचक्रम Works • प्रमुख विशेषताएँ
-          </h2>
-          <div className="ios-card divide-y divide-slate-100">
-            {[
-              {
-                icon: Building2,
-                title: 'Multi-Hospital Self-Onboarding',
-                desc: 'Create a hospital & Admin account in seconds. All 95 official AYUSH therapies & rates are auto-seeded in isolated workspaces.',
-              },
-              {
-                icon: Stethoscope,
-                title: 'Dynamic 5+5 Capacity & Equal Doctor Quota',
-                desc: 'Scales daily Male/Female therapist pools automatically, divides monthly quota equally across Doctors, and rolls over when full.',
-              },
-              {
-                icon: CalendarCheck2,
-                title: 'Holiday Auto-Skip & 3-Strike Attendance Rule',
-                desc: 'Skips Sundays & Gazetted Holidays, shifts missed sessions on absence #1 & #2, and auto-cancels remaining slots on 3rd absence.',
-              },
-              {
-                icon: Award,
-                title: 'Employee of the Month & A4 Print Reports',
-                desc: 'Live revenue & session spotlight for top therapists, daily fee clearance locks, and one-tap printable monthly A4 reports.',
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div key={item.title} className="p-4 flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-bold text-slate-900">{item.title}</p>
-                    <p className="text-[12px] text-slate-600 mt-0.5 leading-relaxed">
-                      {item.desc}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Live Hospitals Directory */}
-        <section className="space-y-2.5">
-          <div className="px-1 flex items-center justify-between">
-            <h2 className="text-[14px] font-extrabold text-slate-900">
-              Active AYUSH Hospitals ({hospitals.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => onGoLogin('admin', true)}
-              className="text-xs font-bold text-teal-700 inline-flex items-center gap-0.5"
-            >
-              Add Hospital <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="ios-card divide-y divide-slate-100">
-            {hospitals.length === 0 ? (
-              <div className="p-5 text-center space-y-2">
-                <p className="text-xs font-bold text-slate-700">
-                  No hospitals registered yet in Supabase.
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Tap &ldquo;Create New Hospital&rdquo; to onboard your first hospital (e.g. 50
-                  Bed AYUSH Hospital, Haldwani) and create its Admin account.
+            {/* Minimal Airbnb pill + title */}
+            <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-2">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/90 backdrop-blur-md text-[10px] font-bold text-slate-900 mb-1">
+                  {currentSlide.tag}
+                </span>
+                <p className="text-[16px] font-extrabold text-white drop-shadow-sm">
+                  {currentSlide.title}
                 </p>
               </div>
-            ) : (
-              hospitals.map((h) => (
-                <div key={h.id} className="p-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {h.logo_url ? (
-                      <img
-                        src={h.logo_url}
-                        alt={h.name}
-                        className="w-10 h-10 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
-                        <Building2 className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-[13.5px] font-bold text-slate-900 truncate">{h.name}</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        Dist. {h.district} {h.address ? `• ${h.address}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-full shrink-0">
-                    <ShieldCheck className="w-3 h-3" /> Active
-                  </span>
-                </div>
-              ))
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Previous photo"
+                  onClick={() =>
+                    setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length)
+                  }
+                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next photo"
+                  onClick={() => setActiveIndex((prev) => (prev + 1) % slides.length)}
+                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Subtle top pagination dots */}
+            <div className="absolute top-3 right-3.5 flex items-center gap-1 bg-black/30 backdrop-blur-md px-2 py-1 rounded-full">
+              {slides.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-label={`Slide ${idx + 1}`}
+                  onClick={() => setActiveIndex(idx)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === activeIndex % slides.length
+                      ? 'w-4 bg-white'
+                      : 'w-1.5 bg-white/50'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Direct Sign In Card (User / Admin / DO) */}
+        <section className="ios-card p-5 space-y-4">
+          {/* 3-Tab Role Login Selector */}
+          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                setLoginType('user');
+                setError('');
+              }}
+              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+                loginType === 'user'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 text-teal-700" />
+              User
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginType('admin');
+                setError('');
+              }}
+              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+                loginType === 'admin'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+              Admin
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoginType('do');
+                setError('');
+              }}
+              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+                loginType === 'do'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-teal-700" />
+              DO Login
+            </button>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-3">
+            <div className="relative">
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                required
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-Digit Mobile Number • मोबाइल नंबर"
+                className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[14px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
+              />
+            </div>
+
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                required
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="4-Digit PIN • 4-अंकीय पिन"
+                className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[15px] tracking-[0.2em] font-bold text-slate-900 placeholder:tracking-normal placeholder:font-medium placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
+              />
+            </div>
+
+            {error && (
+              <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/70 rounded-xl px-3.5 py-2.5">
+                {error}
+              </div>
             )}
+
+            <button
+              type="submit"
+              disabled={!supabaseReady || loading || mobile.length !== 10 || pin.length !== 4}
+              className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-[15px] flex items-center justify-center gap-2 transition-colors shadow-xs"
+            >
+              {loading
+                ? 'Signing In...'
+                : loginType === 'admin'
+                  ? 'Admin Sign In'
+                  : loginType === 'do'
+                    ? 'DO Sign In'
+                    : 'User Sign In'}
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          {/* Create / Add New Hospital Action */}
+          <div className="pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setShowOnboard(true)}
+              className="w-full h-11 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 px-3.5 flex items-center justify-between text-left transition-colors"
+            >
+              <span className="flex items-center gap-2 text-[13px] font-bold text-slate-800">
+                <PlusCircle className="w-4 h-4 text-teal-700" />
+                Create New Hospital • नया चिकित्सालय जोड़ें
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
           </div>
         </section>
       </main>
+
+      {/* Create New Hospital + Admin Account Sheet */}
+      <SheetModal
+        open={showOnboard}
+        onClose={() => setShowOnboard(false)}
+        title="Create New Hospital & Admin"
+        subtitle="Creates Hospital + Admin login + seeds 95 official AYUSH therapies"
+      >
+        <form onSubmit={handleCreateHospital} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Hospital Name • चिकित्सालय का नाम *
+            </label>
+            <div className="relative">
+              <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <input
+                type="text"
+                required
+                value={hospName}
+                onChange={(e) => setHospName(e.target.value)}
+                placeholder="e.g. 50 Bed AYUSH Hospital, Haldwani"
+                className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">District • जिला *</label>
+              <input
+                type="text"
+                required
+                value={district}
+                onChange={(e) => setDistrict(e.target.value)}
+                placeholder="e.g. Nainital"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Admin Name *</label>
+              <input
+                type="text"
+                required
+                value={adminName}
+                onChange={(e) => setAdminName(e.target.value)}
+                placeholder="Full Name"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Address • पता</label>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="Hospital street / city"
+              className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Admin Mobile (10 digits) *
+              </label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                required
+                value={adminMobile}
+                onChange={(e) => setAdminMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="98XXXXXXXX"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Set 4-Digit PIN *
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                required
+                value={adminPin}
+                onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="1234"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tracking-widest tabular-nums focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Hospital Logo (Optional)
+            </label>
+            <label className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-xs text-slate-600 cursor-pointer hover:bg-slate-100">
+              <Upload className="w-4 h-4 text-slate-500" />
+              <span className="truncate">
+                {logoFile ? logoFile.name : 'Upload PNG/JPG Hospital Emblem'}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+          </div>
+
+          {onboardError && (
+            <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+              {onboardError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!supabaseReady || onboardLoading}
+            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm transition-colors"
+          >
+            {onboardLoading ? 'Creating in Supabase...' : 'Create Hospital & Admin Account'}
+          </button>
+        </form>
+      </SheetModal>
     </div>
   );
 }

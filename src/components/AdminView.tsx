@@ -22,6 +22,7 @@ import {
   addGalleryPhoto,
   addHoliday,
   bulkImportTherapies,
+  bulkUpdateCategoryDuration,
   createHospitalByAdmin,
   deleteGalleryPhoto,
   deleteHoliday,
@@ -106,6 +107,8 @@ export function AdminView({
   // Therapies Master State
   const [thSearch, setThSearch] = useState('');
   const [thCatFilter, setThCatFilter] = useState<'all' | TherapyCategory>('all');
+  const [bulkLongMins, setBulkLongMins] = useState('45');
+  const [bulkShortMins, setBulkShortMins] = useState('20');
   const [therapySheetOpen, setTherapySheetOpen] = useState(false);
   const [editingTherapy, setEditingTherapy] = useState<TherapyMaster | null>(null);
   const [thSr, setThSr] = useState('');
@@ -786,6 +789,65 @@ export function AdminView({
       {/* Section 4: Master 95 Therapies Rate List */}
       {section === 'therapies' && (
         <div className="space-y-3">
+          {/* Quick Default Duration Bulk Control for Long vs Short Therapies */}
+          <div className="ios-card p-3.5 space-y-2.5">
+            <p className="text-xs font-bold text-slate-800">
+              Quick Duration &amp; Long/Short Setup (Auto-synced to Supabase)
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-teal-50/70 border border-teal-200/70 p-2.5 space-y-1.5">
+                <p className="text-[11px] font-bold text-teal-900">All Long Therapies</p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={15}
+                    max={180}
+                    value={bulkLongMins}
+                    onChange={(e) => setBulkLongMins(e.target.value)}
+                    className="w-16 h-8 px-2 rounded-lg bg-white border border-teal-200 text-xs font-bold tabular-nums"
+                  />
+                  <span className="text-[11px] text-teal-800">min</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await bulkUpdateCategoryDuration(hospitalId, 'long', Number(bulkLongMins) || 45);
+                      await onRefresh();
+                      showToast('ok', `All Long therapies set to ${bulkLongMins} mins.`);
+                    }}
+                    className="ml-auto px-2.5 h-8 rounded-lg bg-teal-700 text-white text-[11px] font-bold"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+              <div className="rounded-xl bg-sky-50/70 border border-sky-200/70 p-2.5 space-y-1.5">
+                <p className="text-[11px] font-bold text-sky-900">All Short Therapies</p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={5}
+                    max={90}
+                    value={bulkShortMins}
+                    onChange={(e) => setBulkShortMins(e.target.value)}
+                    className="w-16 h-8 px-2 rounded-lg bg-white border border-sky-200 text-xs font-bold tabular-nums"
+                  />
+                  <span className="text-[11px] text-sky-800">min</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await bulkUpdateCategoryDuration(hospitalId, 'short', Number(bulkShortMins) || 20);
+                      await onRefresh();
+                      showToast('ok', `All Short therapies set to ${bulkShortMins} mins.`);
+                    }}
+                    className="ml-auto px-2.5 h-8 rounded-lg bg-sky-700 text-white text-[11px] font-bold"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="ios-card p-3.5 space-y-2.5">
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -849,10 +911,25 @@ export function AdminView({
                   <p className="text-[13px] font-bold text-slate-900 truncate">
                     {t.sr_no}. {t.name}
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    {t.performed_by === 'doctor' ? 'Doctor Only' : t.category.toUpperCase()} •{' '}
-                    {t.duration_minutes} mins {!t.is_active ? '• INACTIVE' : ''}
-                  </p>
+                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        t.category === 'long'
+                          ? 'bg-teal-50 text-teal-800'
+                          : t.category === 'short'
+                            ? 'bg-sky-50 text-sky-800'
+                            : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {t.performed_by === 'doctor' ? 'DOCTOR' : t.category.toUpperCase()}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                      {t.duration_minutes} mins
+                    </span>
+                    {!t.is_active && (
+                      <span className="text-[10px] font-bold text-rose-600">• INACTIVE</span>
+                    )}
+                  </div>
                 </div>
                 <span className="text-xs font-extrabold text-teal-800 tabular-nums shrink-0">
                   ₹{t.rate}
