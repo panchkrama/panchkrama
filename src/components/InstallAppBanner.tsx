@@ -87,12 +87,12 @@ export function InstallAppBanner() {
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/icons/icon-192.png"
-              alt="पंचक्रम App Icon"
+              alt="Panchkram App Icon"
               className="w-10 h-10 rounded-xl border border-slate-200 bg-white object-contain shrink-0 shadow-xs"
             />
             <div className="min-w-0">
               <p className="text-[13px] font-extrabold text-slate-900 truncate">
-                Install पंचक्रम as App
+                Install Panchkram as App
               </p>
               <p className="text-[11px] text-slate-600 truncate">
                 फ़ोन होम स्क्रीन पर ऐप की तरह इंस्टॉल करें

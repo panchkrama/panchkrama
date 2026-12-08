@@ -5,10 +5,10 @@ export const dynamic = 'force-static';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'पंचक्रम (PanchKram) — पंचकर्मा क्यू मैनेजमेंट सिस्टम',
-    short_name: 'पंचक्रम',
+    name: 'Panchkram',
+    short_name: 'Panchkram',
     description:
-      'पंचकर्मा क्यू मैनेजमेंट सिस्टम — Panchakarma Queue Management System PWA.',
+      'Panchakarma Queue Management System — Multi-tenant AYUSH Hospital PWA.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

@@ -45,7 +45,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "पंचक्रम",
+    title: "Panchkram",
   },
   icons: {
     icon: "/icons/icon-192.png",
