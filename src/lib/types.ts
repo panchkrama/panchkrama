@@ -7,6 +7,7 @@ export type UserRole =
   | 'district_officer';
 export type Gender = 'male' | 'female';
 export type StaffGender = 'male' | 'female' | 'na';
+export type DoctorDesignation = '' | 'MO' | 'SMO';
 export type TherapyCategory = 'long' | 'short' | 'doctor_procedure';
 export type PerformedBy = 'therapist' | 'doctor';
 export type ReferralStatus = 'pending_plan' | 'active' | 'completed' | 'dropped_absent';
@@ -56,6 +57,7 @@ export interface User {
   pin: string;
   role: UserRole;
   gender: StaffGender;
+  designation?: DoctorDesignation;
   photo_url?: string | null;
   can_register_patients?: boolean;
   is_active: boolean;

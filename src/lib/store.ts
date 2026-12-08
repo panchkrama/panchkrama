@@ -632,6 +632,7 @@ export async function saveStaffUser(input: {
   pin: string;
   role: UserRole;
   gender: 'male' | 'female' | 'na';
+  designation?: 'MO' | 'SMO' | '';
   photo_url?: string | null;
   can_register_patients?: boolean;
   is_active: boolean;
@@ -660,7 +661,8 @@ export async function saveStaffUser(input: {
         mobile: cleanMobile,
         pin: input.pin,
         role: input.role,
-        gender: input.gender,
+        gender: input.role === 'doctor' ? 'na' : input.gender,
+        designation: input.role === 'doctor' ? input.designation || 'MO' : '',
         photo_url: input.photo_url ?? null,
         can_register_patients:
           input.role === 'nodal' || (input.role !== 'admin' && Boolean(input.can_register_patients)),
@@ -676,7 +678,8 @@ export async function saveStaffUser(input: {
       mobile: cleanMobile,
       pin: input.pin,
       role: input.role,
-      gender: input.gender,
+      gender: input.role === 'doctor' ? 'na' : input.gender,
+      designation: input.role === 'doctor' ? input.designation || 'MO' : '',
       photo_url: input.photo_url ?? null,
       can_register_patients:
         input.role === 'nodal' || (input.role !== 'admin' && Boolean(input.can_register_patients)),

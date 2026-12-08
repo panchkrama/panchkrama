@@ -5,7 +5,6 @@ import {
   Building2,
   CalendarOff,
   Camera,
-  Check,
   FileSpreadsheet,
   History,
   ImagePlus,
@@ -32,7 +31,6 @@ import {
   addHoliday,
   bulkImportTherapies,
   bulkUpdateCategoryDuration,
-  createHospitalByAdmin,
   deleteGalleryPhoto,
   deleteHoliday,
   saveStaffUser,
@@ -49,6 +47,7 @@ import {
   THERAPY_PHOTO_PRESETS,
 } from '@/lib/therapy-images';
 import {
+  DoctorDesignation,
   PanchkramDataSnapshot,
   PerformedBy,
   RequiredItem,
@@ -67,17 +66,15 @@ interface AdminViewProps {
   user: User;
   snapshot: PanchkramDataSnapshot;
   hospitalId: string;
-  onSelectHospital: (hospitalId: string) => void;
   onRefresh: () => Promise<void>;
 }
 
-type AdminSection = 'capacity' | 'hospitals' | 'staff' | 'holidays' | 'therapies' | 'gallery' | 'audit';
+type AdminSection = 'capacity' | 'staff' | 'holidays' | 'therapies' | 'gallery' | 'audit';
 
 export function AdminView({
   user,
   snapshot,
   hospitalId,
-  onSelectHospital,
   onRefresh,
 }: AdminViewProps) {
   const [section, setSection] = useState<AdminSection>('capacity');
@@ -107,13 +104,6 @@ export function AdminView({
   const [openTimeInput, setOpenTimeInput] = useState(effectiveMonthHours.openTime);
   const [closeTimeInput, setCloseTimeInput] = useState(effectiveMonthHours.closeTime);
 
-  // Add Additional Hospital Sheet
-  const [addHospOpen, setAddHospOpen] = useState(false);
-  const [newHospName, setNewHospName] = useState('');
-  const [newHospDistrict, setNewHospDistrict] = useState(hospital?.district ?? '');
-  const [newHospAddress, setNewHospAddress] = useState('');
-  const [newHospLogo, setNewHospLogo] = useState<File | null>(null);
-
   // Staff Sheet State
   const [staffSheetOpen, setStaffSheetOpen] = useState(false);
   const [editingStaffId, setEditingStaffId] = useState<string | undefined>(undefined);
@@ -122,6 +112,7 @@ export function AdminView({
   const [stPin, setStPin] = useState('1234');
   const [stRole, setStRole] = useState<UserRole>('therapist');
   const [stGender, setStGender] = useState<'male' | 'female' | 'na'>('male');
+  const [stDesignation, setStDesignation] = useState<DoctorDesignation>('MO');
   const [stPhotoUrl, setStPhotoUrl] = useState<string | null>(null);
   const [stCanRegister, setStCanRegister] = useState(false);
   const [stActive, setStActive] = useState(true);
@@ -167,17 +158,13 @@ export function AdminView({
     setTimeout(() => setToast(null), 4000);
   }
 
-  const adminManagedHospitals = useMemo(
-    () =>
-      snapshot.hospitals.filter(
-        (h) => h.id === user.hospital_id || h.created_by_mobile === user.mobile
-      ),
-    [snapshot.hospitals, user.hospital_id, user.mobile]
-  );
-
   const hospitalStaff = useMemo(
     () => snapshot.users.filter((u) => u.hospital_id === hospitalId),
     [snapshot.users, hospitalId]
+  );
+  const hasExistingAdmin = useMemo(
+    () => hospitalStaff.some((u) => u.role === 'admin' && u.is_active),
+    [hospitalStaff]
   );
   const activeDoctorsCount = Math.max(
     1,
@@ -275,34 +262,6 @@ export function AdminView({
     }
   }
 
-  async function handleAddAdditionalHospital(e: React.FormEvent) {
-    e.preventDefault();
-    try {
-      let logoUrl: string | null = null;
-      if (newHospLogo) {
-        logoUrl = await uploadAssetFile('hospital-logos', newHospLogo, 'hosp-logo');
-      }
-      const created = await createHospitalByAdmin({
-        hospitalName: newHospName,
-        district: newHospDistrict,
-        address: newHospAddress,
-        logoUrl,
-        actor: user,
-      });
-      await onRefresh();
-      setAddHospOpen(false);
-      setNewHospName('');
-      setNewHospAddress('');
-      setNewHospLogo(null);
-      showToast(
-        'ok',
-        `Request sent to Super Admin for ${created.name}. It will activate once approved.`
-      );
-    } catch (err) {
-      showToast('warn', err instanceof Error ? err.message : 'Failed to add hospital');
-    }
-  }
-
   async function handleHospitalLogoUpload(file: File) {
     try {
       const url = await uploadAssetFile('hospital-logos', file, `hosp-${hospitalId}`);
@@ -321,6 +280,7 @@ export function AdminView({
     setStPin('1234');
     setStRole('therapist');
     setStGender('male');
+    setStDesignation('MO');
     setStPhotoUrl(null);
     setStCanRegister(false);
     setStActive(true);
@@ -334,6 +294,7 @@ export function AdminView({
     setStPin(u.pin);
     setStRole(u.role);
     setStGender(u.gender);
+    setStDesignation(u.designation === 'SMO' ? 'SMO' : 'MO');
     setStPhotoUrl(u.photo_url ?? null);
     setStCanRegister(Boolean(u.can_register_patients) || u.role === 'nodal');
     setStActive(u.is_active);
@@ -359,7 +320,8 @@ export function AdminView({
         mobile: stMobile,
         pin: stPin,
         role: stRole,
-        gender: stGender,
+        gender: stRole === 'doctor' ? 'na' : stGender,
+        designation: stRole === 'doctor' ? (stDesignation || 'MO') : '',
         photo_url: stPhotoUrl,
         can_register_patients: stRole === 'nodal' || (stRole !== 'admin' && stCanRegister),
         is_active: stActive,
@@ -545,30 +507,11 @@ export function AdminView({
         </div>
       )}
 
-      {/* Active Hospital Context Banner (if Admin manages multiple hospitals) */}
-      {adminManagedHospitals.length > 1 && (
-        <div className="ios-card p-3 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-slate-500 uppercase">Managing:</span>
-          <select
-            value={hospitalId}
-            onChange={(e) => onSelectHospital(e.target.value)}
-            className="flex-1 h-9 px-2.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-900"
-          >
-            {adminManagedHospitals.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name} ({h.district})
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* iOS Scrollable Section Pills */}
+      {/* iOS Scrollable Section Pills (1 Hospital = 1 Admin) */}
       <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
         {(
           [
             { id: 'capacity', label: 'Capacity', icon: Settings2 },
-            { id: 'hospitals', label: `Hospitals (${adminManagedHospitals.length})`, icon: Building2 },
             { id: 'staff', label: `Staff (${hospitalStaff.length})`, icon: UserPlus },
             { id: 'holidays', label: `Holidays (${hospitalHolidays.length})`, icon: CalendarOff },
             { id: 'therapies', label: '95 Therapies', icon: ListChecks },
@@ -897,60 +840,6 @@ export function AdminView({
         </div>
       )}
 
-      {/* Section: Multi-Hospital Management by Admin */}
-      {section === 'hospitals' && (
-        <div className="space-y-3">
-          <button
-            type="button"
-            onClick={() => setAddHospOpen(true)}
-            className="w-full h-11 rounded-2xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            Add Another Hospital (Auto-Seeds 95 Therapies)
-          </button>
-
-          <div className="ios-card divide-y divide-slate-100">
-            {adminManagedHospitals.map((h) => {
-              const isSelected = h.id === hospitalId;
-              const status = h.approval_status ?? 'approved';
-              return (
-                <button
-                  key={h.id}
-                  type="button"
-                  disabled={status !== 'approved'}
-                  onClick={() => onSelectHospital(h.id)}
-                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 disabled:opacity-70 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-bold text-slate-900 truncate">{h.name}</p>
-                    <p className="text-xs text-slate-500 truncate">
-                      Dist. {h.district} {h.address ? `• ${h.address}` : ''}
-                    </p>
-                  </div>
-                  {status !== 'approved' ? (
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase shrink-0 ${
-                        status === 'pending'
-                          ? 'bg-amber-50 text-amber-800'
-                          : 'bg-rose-50 text-rose-700'
-                      }`}
-                    >
-                      {status === 'pending' ? 'Pending Approval' : 'Rejected'}
-                    </span>
-                  ) : isSelected ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 text-[11px] font-bold shrink-0">
-                      <Check className="w-3.5 h-3.5" /> Active
-                    </span>
-                  ) : (
-                    <span className="text-xs font-semibold text-slate-500 shrink-0">Switch</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Section 2: Staff Management & Therapist Photos */}
       {section === 'staff' && (
         <div className="space-y-3">
@@ -981,8 +870,12 @@ export function AdminView({
                       )}
                     </p>
                     <p className="text-[11px] text-slate-500 tabular-nums">
-                      {st.role === 'nodal' ? 'REG NODAL' : st.role.toUpperCase()} •{' '}
-                      {st.gender.toUpperCase()} • {st.mobile} • PIN:{st.pin}
+                      {st.role === 'nodal'
+                        ? 'REG NODAL'
+                        : st.role === 'doctor'
+                          ? `DOCTOR (${st.designation || 'MO'})`
+                          : st.role.toUpperCase()}{' '}
+                      {st.role !== 'doctor' ? `• ${st.gender.toUpperCase()} ` : ''}• {st.mobile} • PIN:{st.pin}
                       {st.role !== 'therapist' &&
                         st.role !== 'admin' &&
                         (st.role === 'nodal' || st.can_register_patients) && (
@@ -1323,64 +1216,6 @@ export function AdminView({
         </div>
       )}
 
-      {/* Add Additional Hospital Sheet */}
-      <SheetModal
-        open={addHospOpen}
-        onClose={() => setAddHospOpen(false)}
-        title="Add New Hospital"
-        subtitle="Creates hospital workspace + seeds all 95 official therapies"
-      >
-        <form onSubmit={handleAddAdditionalHospital} className="space-y-3.5">
-          <input
-            type="text"
-            required
-            value={newHospName}
-            onChange={(e) => setNewHospName(e.target.value)}
-            placeholder="Hospital Name *"
-            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-          />
-          <select
-            required
-            value={newHospDistrict}
-            onChange={(e) => setNewHospDistrict(e.target.value)}
-            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium"
-          >
-            <option value="">-- Select Uttarakhand District * --</option>
-            {newHospDistrict && !UTTARAKHAND_DISTRICTS.includes(newHospDistrict) && (
-              <option value={newHospDistrict}>{newHospDistrict}</option>
-            )}
-            {UTTARAKHAND_DISTRICTS.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={newHospAddress}
-            onChange={(e) => setNewHospAddress(e.target.value)}
-            placeholder="Address"
-            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-          />
-          <label className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-xs text-slate-600 cursor-pointer">
-            <Upload className="w-4 h-4" />
-            <span className="truncate">{newHospLogo ? newHospLogo.name : 'Hospital Logo (Optional)'}</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => setNewHospLogo(e.target.files?.[0] ?? null)}
-            />
-          </label>
-          <button
-            type="submit"
-            className="w-full h-12 rounded-xl bg-teal-700 text-white font-bold text-sm"
-          >
-            Create Hospital
-          </button>
-        </form>
-      </SheetModal>
-
       {/* Staff Editor Sheet */}
       <SheetModal
         open={staffSheetOpen}
@@ -1460,25 +1295,42 @@ export function AdminView({
                 setStRole(nextRole);
                 if (nextRole === 'nodal') setStCanRegister(true);
                 if (nextRole === 'admin') setStCanRegister(false);
+                if (nextRole === 'doctor') {
+                  setStGender('na');
+                  if (!stDesignation) setStDesignation('MO');
+                }
               }}
               className="h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
             >
               <option value="therapist">Therapist / Sahayak</option>
               <option value="nodal">Registration Nodal (पंजीकरण नोडल)</option>
-              <option value="doctor">Doctor (AMO)</option>
-              <option value="admin">Hospital Admin</option>
+              <option value="doctor">Doctor (MO / SMO)</option>
+              {(!hasExistingAdmin || (editingStaffId && stRole === 'admin')) && (
+                <option value="admin">Hospital Admin</option>
+              )}
               <option value="incharge">Hospital In-Charge</option>
               <option value="district_officer">DAUO (District Officer)</option>
             </select>
-            <select
-              value={stGender}
-              onChange={(e) => setStGender(e.target.value as 'male' | 'female' | 'na')}
-              className="h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
-            >
-              <option value="male">Male</option>
-              <option value="female">Female</option>
-              <option value="na">N/A</option>
-            </select>
+            {stRole === 'doctor' ? (
+              <select
+                value={stDesignation || 'MO'}
+                onChange={(e) => setStDesignation(e.target.value as 'MO' | 'SMO')}
+                className="h-11 px-3 rounded-xl bg-teal-50/70 border border-teal-200 text-sm font-bold text-teal-900"
+              >
+                <option value="MO">MO (Medical Officer)</option>
+                <option value="SMO">SMO (Senior Medical Officer)</option>
+              </select>
+            ) : (
+              <select
+                value={stGender}
+                onChange={(e) => setStGender(e.target.value as 'male' | 'female' | 'na')}
+                className="h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
+              >
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="na">N/A</option>
+              </select>
+            )}
           </div>
 
           {(stRole === 'doctor' || stRole === 'incharge' || stRole === 'nodal') && (

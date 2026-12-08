@@ -58,7 +58,6 @@ export function PanchkramApp() {
   const [superAdminSession, setSuperAdminSession] = useState<SuperAdminSession | null>(null);
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [hospitalFilter, setHospitalFilter] = useState<string>('ALL_DISTRICT');
-  const [adminSelectedHospitalId, setAdminSelectedHospitalId] = useState<string>('');
   const [dismissedOrderIds, setDismissedOrderIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -74,7 +73,6 @@ export function PanchkramApp() {
         setHospitalFilter((prev) =>
           found.role === 'district_officer' ? prev : found.hospital_id
         );
-        setAdminSelectedHospitalId((prev) => prev || found.hospital_id);
       }
     }
   }, []);
@@ -104,7 +102,6 @@ export function PanchkramApp() {
               setHospitalFilter(
                 found.role === 'district_officer' ? 'ALL_DISTRICT' : found.hospital_id
               );
-              setAdminSelectedHospitalId(found.hospital_id);
             }
           }
         } else if (savedPatientMobile && isSupabaseConfigured()) {
@@ -146,9 +143,8 @@ export function PanchkramApp() {
     await refreshData();
     setCurrentUser(user);
     setHospitalFilter(user.role === 'district_officer' ? 'ALL_DISTRICT' : user.hospital_id);
-    setAdminSelectedHospitalId(user.hospital_id);
     setDismissedOrderIds([]);
-    if (user.role === 'therapist') setActiveTab('floor');
+    if (user.role === 'therapist' || user.role === 'nodal') setActiveTab('floor');
     else setActiveTab('home');
   }
 
@@ -290,11 +286,7 @@ export function PanchkramApp() {
   }
 
   const effectiveHospitalId =
-    currentUser.role === 'admin' && adminSelectedHospitalId
-      ? adminSelectedHospitalId
-      : hospitalFilter === 'ALL_DISTRICT'
-        ? currentUser.hospital_id
-        : hospitalFilter;
+    hospitalFilter === 'ALL_DISTRICT' ? currentUser.hospital_id : hospitalFilter;
 
   const userHospital = snapshot.hospitals.find((h) => h.id === effectiveHospitalId);
 
@@ -309,7 +301,7 @@ export function PanchkramApp() {
 
   const roleLabels: Record<User['role'], string> = {
     admin: 'Admin',
-    doctor: 'Doctor',
+    doctor: currentUser.designation ? `${currentUser.designation} (Doctor)` : 'Doctor',
     therapist: 'Therapist',
     nodal: 'Reg. Nodal',
     incharge: 'In-Charge',
@@ -472,7 +464,6 @@ export function PanchkramApp() {
             user={currentUser}
             snapshot={snapshot}
             hospitalId={effectiveHospitalId}
-            onSelectHospital={setAdminSelectedHospitalId}
             onRefresh={refreshData}
           />
         )}
