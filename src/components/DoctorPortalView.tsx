@@ -37,6 +37,7 @@ import {
   User,
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
+import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
 import { SheetModal } from './ui/SheetModal';
 
 interface DoctorPortalViewProps {
@@ -324,13 +325,14 @@ export function DoctorPortalView({
     <div className="space-y-4">
       {toast && (
         <div
-          className={`rounded-2xl px-4 py-3 text-xs font-semibold border ${
+          className={`rounded-2xl px-4 py-3 text-xs font-semibold border animate-card-in flex items-center gap-2 ${
             toast.type === 'ok'
               ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
               : 'bg-amber-50 text-amber-900 border-amber-200'
           }`}
         >
-          {toast.msg}
+          {toast.type === 'ok' && <AnimatedCheckmark size={20} />}
+          <span>{toast.msg}</span>
         </div>
       )}
 
@@ -507,7 +509,10 @@ export function DoctorPortalView({
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                      <div className="h-full rounded-full bg-teal-600" style={{ width: `${pct}%` }} />
+                      <div
+                        className="h-full rounded-full bg-teal-600 transition-all duration-700 ease-out"
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
                   </div>
 
@@ -808,11 +813,29 @@ export function DoctorPortalView({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-600">
                 Total Days / Sittings
               </label>
+              <div className="flex gap-1">
+                {['1', '3', '5', '7', '14', '21'].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setTotalDays(d)}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums tap-spring ${
+                      totalDays === d
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="number"
                 min={1}
@@ -822,11 +845,6 @@ export function DoctorPortalView({
                 onChange={(e) => setTotalDays(e.target.value)}
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Start Date
-              </label>
               <input
                 type="date"
                 value={
@@ -872,17 +890,25 @@ export function DoctorPortalView({
             />
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Clinical Notes (Optional)
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-600">
+              Diagnosis / Clinical Note (Select or Optional)
             </label>
-            <input
-              type="text"
+            <select
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Diagnosis / instructions"
-              className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-            />
+              className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+            >
+              <option value="">-- Select Diagnosis (Optional) --</option>
+              <option value="Sandhivata / Joint Pain">Sandhivata / Joint Pain</option>
+              <option value="Gridhrasi / Sciatica">Gridhrasi / Sciatica</option>
+              <option value="Katisoola / Low Back Pain">Katisoola / Low Back Pain</option>
+              <option value="Manyastambha / Cervical">Manyastambha / Cervical</option>
+              <option value="Anidra / Stress & Migraine">Anidra / Stress &amp; Migraine</option>
+              <option value="Pakshaghata / Neurological">Pakshaghata / Neurological</option>
+              <option value="Skin / Kushtha">Skin / Kushtha</option>
+              <option value="Post-OP / Wound Care">Post-OP / Wound Care</option>
+            </select>
           </div>
 
           {formError && (

@@ -9,6 +9,30 @@ import {
 } from '@/lib/panchakarma-items';
 import { RequiredItem } from '@/lib/types';
 
+const QTY_OPTIONS = [
+  '50 gm',
+  '100 gm',
+  '250 gm',
+  '500 gm',
+  '1 roll',
+  '2 rolls',
+  '1 bunch',
+  '1 pc',
+  '2 pcs',
+  '4 pcs',
+  '1 meter',
+  '1 litre',
+];
+
+const DIET_PRESETS = [
+  'हल्का गर्म भोजन / मूंग दाल खिचड़ी लें (Light Warm Food)',
+  'गर्म पानी पिएं (Drink Warm Water)',
+  'ठंडा पानी, दही, तला-भुना व खट्टा न खाएं (Avoid Cold/Curd/Fried)',
+  'थेरेपी के बाद 1 घंटा आराम करें (Rest 1 hr after therapy)',
+  'दिन में न सोएं व तेज हवा से बचें (Avoid Day Sleep & Cold Wind)',
+  'खाली पेट आएं (Come Empty Stomach)',
+];
+
 interface SamagriFieldsProps {
   therapyName: string;
   prescribedOil: string;
@@ -32,10 +56,9 @@ export function SamagriFields({
     Boolean(prescribedOil) && !AYURVEDIC_OILS.includes(prescribedOil)
   );
   const [customItemName, setCustomItemName] = useState('');
-  const [customItemQty, setCustomItemQty] = useState('');
+  const [customItemQty, setCustomItemQty] = useState('100 gm');
 
   const suggested = getSuggestedSamagriForTherapy(therapyName);
-  // Combine therapy-specific items + common consumables without duplicates
   const candidateItems: RequiredItem[] = [...suggested.items];
   for (const c of COMMON_CONSUMABLES) {
     if (!candidateItems.some((x) => x.name === c.name)) {
@@ -61,9 +84,7 @@ export function SamagriFields({
   }
 
   function updateItemQty(name: string, qty: string) {
-    onChangeItems(
-      requiredItems.map((i) => (i.name === name ? { ...i, qty } : i))
-    );
+    onChangeItems(requiredItems.map((i) => (i.name === name ? { ...i, qty } : i)));
   }
 
   function handleAutoFillSuggested() {
@@ -77,11 +98,26 @@ export function SamagriFields({
     if (!customItemName.trim()) return;
     const item: RequiredItem = {
       name: customItemName.trim(),
-      qty: customItemQty.trim() || '1',
+      qty: customItemQty,
     };
     onChangeItems([...requiredItems.filter((i) => i.name !== item.name), item]);
     setCustomItemName('');
-    setCustomItemQty('');
+  }
+
+  function isDietChecked(preset: string): boolean {
+    return instructions.includes(preset);
+  }
+
+  function toggleDietPreset(preset: string) {
+    const parts = instructions
+      .split(' • ')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.includes(preset)) {
+      onChangeInstructions(parts.filter((p) => p !== preset).join(' • '));
+    } else {
+      onChangeInstructions([...parts, preset].join(' • '));
+    }
   }
 
   return (
@@ -89,12 +125,12 @@ export function SamagriFields({
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
           <PackagePlus className="w-4 h-4 text-teal-700" />
-          Patient Samagri, Oil &amp; Diet Note
+          Patient Samagri, Oil &amp; Diet (1-Tap)
         </span>
         <button
           type="button"
           onClick={handleAutoFillSuggested}
-          className="text-[11px] font-bold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+          className="text-[11px] font-bold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1 tap-spring"
         >
           <Sparkles className="w-3 h-3" />
           Auto-Suggest
@@ -105,7 +141,7 @@ export function SamagriFields({
       <div className="space-y-1.5">
         <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
           <Droplets className="w-3.5 h-3.5 text-amber-600" />
-          Prescribed Oil / Medicine • तैल / औषधि
+          Prescribed Oil / Medicine • तैल चुनें
         </label>
         <select
           value={customOilMode ? '__CUSTOM__' : prescribedOil}
@@ -139,15 +175,18 @@ export function SamagriFields({
         )}
       </div>
 
-      {/* Required Items Checklist (Gauze, Cotton grams, Patra Pinda 8-10 leaves, etc.) */}
+      {/* Required Items Checklist with Quantity Dropdowns */}
       <div className="space-y-1.5">
         <label className="block text-[11px] font-semibold text-slate-600">
-          Items Patient Must Bring ({requiredItems.length} selected) • साथ लाने वाला सामान
+          Tick Items to Bring ({requiredItems.length} selected) • सामान टिक करें
         </label>
         <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
           {candidateItems.map((item) => {
             const active = isSelected(item.name);
-            const activeObj = requiredItems.find((i) => i.name === item.name);
+            const activeQty = requiredItems.find((i) => i.name === item.name)?.qty ?? item.qty;
+            const qtyChoices = QTY_OPTIONS.includes(activeQty)
+              ? QTY_OPTIONS
+              : [activeQty, ...QTY_OPTIONS];
             return (
               <div
                 key={item.name}
@@ -160,10 +199,10 @@ export function SamagriFields({
                 <button
                   type="button"
                   onClick={() => toggleItem(item)}
-                  className="flex items-center gap-2 text-left min-w-0 flex-1"
+                  className="flex items-center gap-2 text-left min-w-0 flex-1 tap-spring"
                 >
                   <span
-                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-colors ${
                       active
                         ? 'bg-teal-700 border-teal-700 text-white'
                         : 'bg-white border-slate-300'
@@ -173,56 +212,94 @@ export function SamagriFields({
                   </span>
                   <span className="truncate font-medium">{item.name}</span>
                 </button>
-                <input
-                  type="text"
+                <select
                   disabled={!active}
-                  value={active ? activeObj?.qty ?? item.qty : item.qty}
+                  value={activeQty}
                   onChange={(e) => updateItemQty(item.name, e.target.value)}
-                  className="w-20 h-7 px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-right disabled:opacity-50"
-                />
+                  className="h-7 px-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold disabled:opacity-50"
+                >
+                  {qtyChoices.map((q) => (
+                    <option key={q} value={q}>
+                      {q}
+                    </option>
+                  ))}
+                </select>
               </div>
             );
           })}
         </div>
 
-        {/* Add Custom Item */}
+        {/* Optional Extra Item */}
         <div className="flex gap-1.5 pt-1">
           <input
             type="text"
             value={customItemName}
             onChange={(e) => setCustomItemName(e.target.value)}
-            placeholder="Add item (e.g. Vasa leaves)"
+            placeholder="Extra item (optional)"
             className="flex-1 h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs"
           />
-          <input
-            type="text"
+          <select
             value={customItemQty}
             onChange={(e) => setCustomItemQty(e.target.value)}
-            placeholder="Qty (100g)"
-            className="w-20 h-9 px-2 rounded-xl bg-white border border-slate-200 text-xs"
-          />
+            className="w-24 h-9 px-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold"
+          >
+            {QTY_OPTIONS.map((q) => (
+              <option key={q} value={q}>
+                {q}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={handleAddCustomItem}
-            className="h-9 px-2.5 rounded-xl bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1"
+            className="h-9 px-2.5 rounded-xl bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1 tap-spring"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Special Diet / Pathya-Apathya Instructions */}
-      <div className="space-y-1">
+      {/* 1-Tap Diet / Pathya-Apathya Checkboxes */}
+      <div className="space-y-1.5">
         <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
           <Utensils className="w-3.5 h-3.5 text-teal-700" />
-          Diet / Special Note (Shown to Patient) • परहेज़ / विशेष निर्देश
+          Tick Diet &amp; Pathya Note • परहेज़ टिक करें
         </label>
-        <textarea
-          rows={2}
+        <div className="space-y-1">
+          {DIET_PRESETS.map((preset) => {
+            const checked = isDietChecked(preset);
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => toggleDietPreset(preset)}
+                className={`w-full flex items-center gap-2 rounded-xl px-2.5 py-2 border text-left text-[11px] transition-colors tap-spring ${
+                  checked
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950 font-semibold'
+                    : 'bg-white border-slate-200/70 text-slate-700'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                    checked
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white border-slate-300'
+                  }`}
+                >
+                  {checked && <Check className="w-3 h-3" />}
+                </span>
+                <span className="leading-snug">{preset}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <input
+          type="text"
           value={instructions}
           onChange={(e) => onChangeInstructions(e.target.value)}
-          placeholder="e.g. आज हल्का मूंग दाल खिचड़ी लें, ठंडा पानी व दही न खाएं।"
-          className="w-full p-2.5 rounded-xl bg-white border border-slate-200 text-xs"
+          placeholder="Optional extra diet note..."
+          className="w-full h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs"
         />
       </div>
     </div>

@@ -240,6 +240,30 @@ export function MessagesView({
             Send DAUO Flash Order • डीएयूओ आदेश जारी करें
           </h3>
           <form onSubmit={handleSendDoOrder} className="space-y-2.5">
+            <select
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!v) return;
+                const [t, m] = v.split('||');
+                setOrderTitle(t);
+                setOrderMsg(m);
+              }}
+              className="w-full h-10 px-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs font-bold text-amber-950"
+            >
+              <option value="">-- Quick DAUO Order Template (1-Tap Fill) --</option>
+              <option value="Strict Attendance & 3-Strike Rule||सभी चिकित्सक सहायक प्रतिदिन समय पर उपस्थिति दर्ज करें और 3-Strike नियम का पालन करें।">
+                Strict Attendance &amp; 3-Strike Rule
+              </option>
+              <option value="Daily Fee Clearance Mandatory||बिना पूर्ण शुल्क जमा किए कोई भी पंचकर्म कोर्स क्लोज़ न किया जाए।">
+                Daily Fee Clearance Mandatory
+              </option>
+              <option value="Follow Seasonal OPD Timings||अस्पताल के निर्धारित मासिक समय के अनुसार ही थेरेपी स्लॉट बुक करें।">
+                Follow Seasonal OPD Timings
+              </option>
+              <option value="Update Staff Photos & Monthly Report||सभी डॉक्टर व थेरेपिस्ट अपनी प्रोफ़ाइल फोटो अपलोड करें और मासिक रिपोर्ट तैयार रखें।">
+                Update Staff Photos &amp; Monthly Report
+              </option>
+            </select>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
@@ -419,7 +443,25 @@ export function MessagesView({
               )}
             </div>
 
-            <form onSubmit={handleSend} className="flex gap-2 pt-2 border-t border-slate-100">
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-1">
+              {[
+                'कल समय पर आएं',
+                'तैल व सामान साथ लाएं',
+                'हल्का गर्म भोजन व गर्म पानी लें',
+                'स्लॉट कन्फर्म है ✓',
+              ].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setMsgText(chip)}
+                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 whitespace-nowrap tap-spring"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleSend} className="flex gap-2 pt-1.5 border-t border-slate-100">
               <input
                 type="text"
                 required

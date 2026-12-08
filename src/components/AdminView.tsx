@@ -945,18 +945,27 @@ export function AdminView({
                 onChange={(e) => setHolDate(e.target.value)}
                 className="h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold tabular-nums"
               />
-              <input
-                type="text"
+              <select
                 required
                 value={holName}
                 onChange={(e) => setHolName(e.target.value)}
-                placeholder="Occasion (e.g. Holi)"
-                className="h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-              />
+                className="h-10 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold"
+              >
+                <option value="">-- Select Occasion --</option>
+                <option value="Gazetted Hospital Holiday">Gazetted Hospital Holiday</option>
+                <option value="Republic Day">Republic Day</option>
+                <option value="Holi">Holi</option>
+                <option value="Independence Day">Independence Day</option>
+                <option value="Gandhi Jayanti">Gandhi Jayanti</option>
+                <option value="Dussehra">Dussehra</option>
+                <option value="Diwali">Diwali</option>
+                <option value="Maha Shivaratri">Maha Shivaratri</option>
+                <option value="Uttarakhand Foundation Day">Uttarakhand Foundation Day</option>
+              </select>
             </div>
             <button
               type="submit"
-              className="w-full h-10 rounded-xl bg-teal-700 text-white text-xs font-bold"
+              className="w-full h-10 rounded-xl bg-teal-700 text-white text-xs font-bold tap-spring"
             >
               Add Holiday Date
             </button>

@@ -51,6 +51,7 @@ import {
   User,
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
+import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
 import { SheetModal } from './ui/SheetModal';
 
 interface FloorPlannerViewProps {
@@ -543,13 +544,14 @@ export function FloorPlannerView({
     <div className="space-y-4">
       {toast && (
         <div
-          className={`rounded-2xl px-4 py-3 text-xs font-semibold border ${
+          className={`rounded-2xl px-4 py-3 text-xs font-semibold border animate-card-in flex items-center gap-2 ${
             toast.type === 'ok'
               ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
               : 'bg-amber-50 text-amber-900 border-amber-200'
           }`}
         >
-          {toast.msg}
+          {toast.type === 'ok' && <AnimatedCheckmark size={20} />}
+          <span>{toast.msg}</span>
         </div>
       )}
 
@@ -973,15 +975,20 @@ export function FloorPlannerView({
                         {ses.daily_fee_amount === 0 ? '₹0 (Exempt)' : `₹${ses.daily_fee_amount}/day`}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
                           ses.is_fee_paid
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-emerald-100 text-emerald-800 animate-pop-bounce'
                             : 'bg-amber-100 text-amber-900'
                         }`}
                       >
-                        {ses.is_fee_paid
-                          ? `Paid (${ses.payment_mode.toUpperCase()})`
-                          : 'Fee Pending'}
+                        {ses.is_fee_paid ? (
+                          <>
+                            <AnimatedCheckmark size={14} />
+                            Paid ({ses.payment_mode.toUpperCase()})
+                          </>
+                        ) : (
+                          'Fee Pending'
+                        )}
                       </span>
                     </div>
                     <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
@@ -1249,9 +1256,30 @@ export function FloorPlannerView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Days</label>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-slate-600">Days</label>
+              <div className="flex gap-1">
+                {['1', '3', '5', '7', '14'].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => {
+                      setRegDays(d);
+                      setRegSlotTime('');
+                    }}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums tap-spring ${
+                      regDays === d
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="number"
                 min={1}
@@ -1263,9 +1291,6 @@ export function FloorPlannerView({
                 }}
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Start Date</label>
               <input
                 type="date"
                 value={regStartDate}
@@ -1622,14 +1647,19 @@ export function FloorPlannerView({
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Audit Reason *
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={editReason}
                 onChange={(e) => setEditReason(e.target.value)}
-                placeholder="Reason for correcting this entry"
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-              />
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
+              >
+                <option value="">-- Select Correction Reason --</option>
+                <option value="Date Correction">Date Correction</option>
+                <option value="Payment Mode / Receipt Updated">Payment Mode / Receipt Updated</option>
+                <option value="Marked Absent by Mistake">Marked Absent by Mistake</option>
+                <option value="Patient Rescheduled">Patient Rescheduled</option>
+                <option value="Other Admin Correction">Other Admin Correction</option>
+              </select>
             </div>
 
             <button

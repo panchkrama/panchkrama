@@ -2,7 +2,6 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   Clock,
   Droplets,
   IndianRupee,
@@ -16,6 +15,7 @@ import { formatDisplayDate, formatSlotRangeDisplay } from '@/lib/engine';
 import { markMessagesRead, sendChatMessage } from '@/lib/store';
 import { getTherapyThumbnailUrl } from '@/lib/therapy-images';
 import { PanchkramDataSnapshot, PatientSessionProfile } from '@/lib/types';
+import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
 import { Avatar } from './ui/Avatar';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 
@@ -234,7 +234,7 @@ export function PatientPortalView({
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-emerald-600"
+                          className="h-full rounded-full bg-emerald-600 transition-all duration-700 ease-out"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -340,14 +340,14 @@ export function PatientPortalView({
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                     s.status === 'completed'
-                                      ? 'bg-emerald-50 text-emerald-700'
+                                      ? 'bg-emerald-50 text-emerald-700 animate-pop-bounce'
                                       : s.status === 'absent'
                                         ? 'bg-rose-50 text-rose-700'
                                         : 'bg-sky-50 text-sky-700'
                                   }`}
                                 >
                                   {s.status === 'completed' && (
-                                    <CheckCircle2 className="w-3 h-3" />
+                                    <AnimatedCheckmark size={14} />
                                   )}
                                   {s.status === 'completed'
                                     ? 'Therapy Done'
@@ -359,7 +359,9 @@ export function PatientPortalView({
                                   <IndianRupee className="w-2.5 h-2.5" />
                                   {s.daily_fee_amount}{' '}
                                   {s.is_fee_paid ? (
-                                    <span className="text-emerald-700">✓ Paid</span>
+                                    <span className="text-emerald-700 inline-flex items-center gap-0.5 animate-pop-bounce">
+                                      ✓ Paid
+                                    </span>
                                   ) : (
                                     <span className="text-amber-700">Pending</span>
                                   )}
@@ -434,7 +436,25 @@ export function PatientPortalView({
                   )}
                 </div>
 
-                <form onSubmit={handleSendQuery} className="flex gap-2 pt-2 border-t border-slate-100">
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-1">
+                  {[
+                    'तेल कौन सा लाना है?',
+                    'आज क्या खाना है / परहेज़?',
+                    'आज की थेरेपी का समय?',
+                    'थेरेपी के बाद हल्की असहजता है',
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setQueryText(chip)}
+                      className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 whitespace-nowrap tap-spring"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={handleSendQuery} className="flex gap-2 pt-1.5 border-t border-slate-100">
                   <input
                     type="text"
                     required

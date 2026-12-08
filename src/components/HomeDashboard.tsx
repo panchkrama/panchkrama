@@ -396,7 +396,7 @@ export function HomeDashboard({
                 </div>
                 <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-teal-600"
+                    className="h-full rounded-full bg-teal-600 transition-all duration-700 ease-out"
                     style={{ width: `${Math.max(8, item.sharePercent)}%` }}
                   />
                 </div>
