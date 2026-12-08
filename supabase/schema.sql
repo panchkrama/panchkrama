@@ -262,6 +262,14 @@ UPDATE global_therapies_catalog
 SET duration_minutes = 30
 WHERE category = 'long' AND duration_minutes IN (45, 60);
 
+UPDATE therapies_master
+SET duration_minutes = 15
+WHERE category = 'short' AND duration_minutes <> 15;
+
+UPDATE global_therapies_catalog
+SET duration_minutes = 15
+WHERE category = 'short' AND duration_minutes <> 15;
+
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
 

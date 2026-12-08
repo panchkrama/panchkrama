@@ -408,7 +408,7 @@ export function AdminView({
       setThName('');
       setThCat('short');
       setThPerf('therapist');
-      setThDur('25');
+      setThDur('15');
       setThRate('60');
       setThActive(true);
       setThImageUrl('');
