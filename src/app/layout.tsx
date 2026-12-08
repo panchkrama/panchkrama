@@ -15,9 +15,33 @@ const devanagariSans = Noto_Sans_Devanagari({
 });
 
 export const metadata: Metadata = {
-  title: "पंचक्रम (PanchKram) — आयुष पंचकर्म मैनेजमेंट एंड कोटा",
+  metadataBase: new URL("https://panchkram.pages.dev"),
+  title: "पंचक्रम (PanchKram) — पंचकर्मा क्यू मैनेजमेंट सिस्टम",
   description:
-    "आयुष पंचकर्म मैनेजमेंट एंड कोटा — Mobile-first multi-tenant AYUSH Hospital Panchakarma scheduling, quota & billing PWA.",
+    "पंचकर्मा क्यू मैनेजमेंट सिस्टम — Panchakarma Queue Management System for AYUSH Hospitals & Patients.",
+  openGraph: {
+    title: "पंचक्रम (PanchKram) — पंचकर्मा क्यू मैनेजमेंट सिस्टम",
+    description:
+      "पंचकर्मा क्यू मैनेजमेंट सिस्टम — Panchakarma Queue Management System for AYUSH Hospitals & Patients.",
+    url: "https://panchkram.pages.dev",
+    siteName: "PanchKram",
+    type: "website",
+    images: [
+      {
+        url: "/icons/icon-512.png",
+        width: 512,
+        height: 512,
+        alt: "PanchKram — पंचकर्मा क्यू मैनेजमेंट सिस्टम",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary",
+    title: "पंचक्रम (PanchKram) — पंचकर्मा क्यू मैनेजमेंट सिस्टम",
+    description:
+      "पंचकर्मा क्यू मैनेजमेंट सिस्टम — Panchakarma Queue Management System for AYUSH Hospitals & Patients.",
+    images: ["/icons/icon-512.png"],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
