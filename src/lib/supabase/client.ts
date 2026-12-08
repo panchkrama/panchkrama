@@ -23,17 +23,51 @@ export function getSupabaseClient(): SupabaseClient {
   return cachedClient;
 }
 
+async function compressImageForFreeTier(file: File, maxDim: number, quality: number): Promise<Blob> {
+  if (typeof window === 'undefined') return file;
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(file);
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(file);
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => resolve(blob || file),
+          'image/jpeg',
+          quality
+        );
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function uploadAssetFile(
   bucket: 'therapist-photos' | 'hospital-logos' | 'panchakarma-gallery',
   file: File,
   filePrefix: string
 ): Promise<string> {
   const client = getSupabaseClient();
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const path = `${filePrefix}-${Date.now()}.${ext}`;
-  const { error } = await client.storage.from(bucket).upload(path, file, {
+  // Compress client-side before upload to preserve Supabase Free Tier Storage & Egress quota
+  const maxDim = bucket === 'panchakarma-gallery' ? 720 : 320;
+  const compressed = await compressImageForFreeTier(file, maxDim, 0.78);
+  const path = `${filePrefix}-${Date.now()}.jpg`;
+  const { error } = await client.storage.from(bucket).upload(path, compressed, {
     upsert: true,
-    contentType: file.type,
+    contentType: 'image/jpeg',
+    cacheControl: '31536000',
   });
   if (error) {
     throw new Error(`Storage upload failed (${bucket}): ${error.message}`);

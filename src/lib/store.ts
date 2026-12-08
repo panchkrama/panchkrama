@@ -73,14 +73,61 @@ export async function loadPublicLandingData(): Promise<{
     return { hospitals: [], galleryPhotos: [] };
   }
   const client = getSupabaseClient();
-  const [hRes, gRes] = await Promise.all([
-    client.from('hospitals').select('*').order('created_at', { ascending: true }),
-    client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
-  ]);
-  if (hRes.error) throw new Error(hRes.error.message);
+  // Only fetch gallery_photos on public home page to minimize Supabase Free Tier queries
+  const gRes = await client
+    .from('gallery_photos')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(8);
   return {
-    hospitals: (hRes.data ?? []) as Hospital[],
+    hospitals: [],
     galleryPhotos: (gRes.data ?? []) as GalleryPhoto[],
+  };
+}
+
+export async function loadPatientSnapshot(mobile: string): Promise<PanchkramDataSnapshot> {
+  if (!isSupabaseConfigured()) return emptySnapshot();
+  const client = getSupabaseClient();
+  const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+  const patientKey = `patient:${cleanMobile}`;
+
+  const rRes = await client
+    .from('patient_referrals')
+    .select('*')
+    .eq('patient_mobile', cleanMobile)
+    .order('created_at', { ascending: false });
+
+  const refs = (rRes.data ?? []) as PatientReferral[];
+  if (refs.length === 0) return emptySnapshot();
+
+  const refIds = refs.map((r) => r.id);
+  const hospIds = Array.from(new Set(refs.map((r) => r.hospital_id)));
+  const thIds = Array.from(new Set(refs.map((r) => r.therapy_id)));
+
+  const [hRes, uRes, thRes, sRes, cRes] = await Promise.all([
+    client.from('hospitals').select('id, name, district, address, logo_url, created_at').in('id', hospIds),
+    client
+      .from('users')
+      .select('id, hospital_id, name, role, gender, photo_url, is_active')
+      .in('hospital_id', hospIds),
+    client.from('therapies_master').select('*').in('id', thIds),
+    client.from('therapy_sessions').select('*').in('referral_id', refIds).order('day_number', { ascending: true }),
+    client
+      .from('chat_messages')
+      .select('*')
+      .or(`sender_id.eq.${patientKey},recipient_id.eq.${patientKey}`)
+      .order('created_at', { ascending: true })
+      .limit(100),
+  ]);
+
+  return {
+    ...emptySnapshot(),
+    hospitals: (hRes.data ?? []) as Hospital[],
+    users: (uRes.data ?? []) as User[],
+    therapies: (thRes.data ?? []) as TherapyMaster[],
+    referrals: refs,
+    sessions: (sRes.data ?? []) as TherapySession[],
+    chatMessages: (cRes.data ?? []) as ChatMessage[],
   };
 }
 
@@ -98,11 +145,11 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     client.from('therapies_master').select('*').order('sr_no', { ascending: true }),
     client.from('patient_referrals').select('*').order('created_at', { ascending: false }),
     client.from('therapy_sessions').select('*').order('scheduled_date', { ascending: true }),
-    client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
-    client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
+    client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(40),
+    client.from('gallery_photos').select('*').order('created_at', { ascending: false }).limit(12),
     client.from('hospital_timings').select('*').order('month_key', { ascending: true }),
-    client.from('chat_messages').select('*').order('created_at', { ascending: true }),
-    client.from('do_orders').select('*').order('created_at', { ascending: false }),
+    client.from('chat_messages').select('*').order('created_at', { ascending: true }).limit(200),
+    client.from('do_orders').select('*').order('created_at', { ascending: false }).limit(25),
   ]);
 
   if (h.error) throw new Error(h.error.message);

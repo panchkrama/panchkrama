@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { formatDisplayDate, formatSlotRangeDisplay } from '@/lib/engine';
 import { markMessagesRead, sendChatMessage } from '@/lib/store';
+import { getTherapyThumbnailUrl } from '@/lib/therapy-images';
 import { PanchkramDataSnapshot, PatientSessionProfile } from '@/lib/types';
 import { Avatar } from './ui/Avatar';
 import { PanchkramLogo } from './ui/PanchkramLogo';
@@ -176,26 +177,33 @@ export function PatientPortalView({
 
               return (
                 <div key={ref.id} className="space-y-3">
-                  {/* Main Therapy Overview Card */}
+                  {/* Main Therapy Overview Card with Small Therapy Photo */}
                   <div className="ios-card p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-[17px] font-extrabold text-slate-900">
-                            {th?.name}
-                          </h2>
-                          {ref.registration_no && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
-                              Reg #{ref.registration_no}
-                            </span>
-                          )}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <img
+                          src={getTherapyThumbnailUrl(th?.name ?? '')}
+                          alt={th?.name ?? 'Therapy'}
+                          className="w-16 h-12 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-[16px] font-extrabold text-slate-900 leading-snug">
+                              {th?.name}
+                            </h2>
+                            {ref.registration_no && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
+                                Reg #{ref.registration_no}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {th?.duration_minutes} mins/day • {ref.total_days} Days Course
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                          {th?.duration_minutes} mins/day • {ref.total_days} Days Course
-                        </p>
                       </div>
                       <span
-                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
                           ref.payment_cleared
                             ? 'bg-emerald-50 text-emerald-700'
                             : 'bg-amber-50 text-amber-800'

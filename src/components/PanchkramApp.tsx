@@ -19,6 +19,7 @@ import {
   getStoredSessionUserId,
   getStoredSuperAdmin,
   isSupabaseConfigured,
+  loadPatientSnapshot,
   loadPublicLandingData,
   loadSnapshot,
   setStoredPatientMobile,
@@ -89,7 +90,7 @@ export function PanchkramApp() {
         const savedUserId = getStoredSessionUserId();
         const savedPatientMobile = getStoredPatientMobile();
         const savedSuperAdmin = getStoredSuperAdmin();
-        if ((savedUserId || savedPatientMobile || savedSuperAdmin) && isSupabaseConfigured()) {
+        if ((savedUserId || savedSuperAdmin) && isSupabaseConfigured()) {
           const data = await loadSnapshot();
           if (cancelled) return;
           setSnapshot(data);
@@ -105,15 +106,18 @@ export function PanchkramApp() {
               );
               setAdminSelectedHospitalId(found.hospital_id);
             }
-          } else if (savedPatientMobile) {
-            const ref = data.referrals.find((r) => r.patient_mobile === savedPatientMobile);
-            if (ref) {
-              setPatientSession({
-                mobile: savedPatientMobile,
-                patientName: ref.patient_name,
-                hospitalId: ref.hospital_id,
-              });
-            }
+          }
+        } else if (savedPatientMobile && isSupabaseConfigured()) {
+          const pData = await loadPatientSnapshot(savedPatientMobile);
+          if (cancelled) return;
+          setSnapshot(pData);
+          const ref = pData.referrals[0];
+          if (ref) {
+            setPatientSession({
+              mobile: savedPatientMobile,
+              patientName: ref.patient_name,
+              hospitalId: ref.hospital_id,
+            });
           }
         } else {
           const pub = await loadPublicLandingData();
@@ -154,7 +158,8 @@ export function PanchkramApp() {
     setCurrentUser(null);
     setSuperAdminSession(null);
     setStoredPatientMobile(patient.mobile);
-    await refreshData();
+    const pData = await loadPatientSnapshot(patient.mobile);
+    setSnapshot(pData);
     setPatientSession(patient);
   }
 
@@ -253,7 +258,10 @@ export function PanchkramApp() {
       <PatientPortalView
         patient={patientSession}
         snapshot={snapshot}
-        onRefresh={refreshData}
+        onRefresh={async () => {
+          const pData = await loadPatientSnapshot(patientSession.mobile);
+          setSnapshot(pData);
+        }}
         onLogout={handleLogout}
       />
     );
