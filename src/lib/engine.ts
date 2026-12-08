@@ -6,6 +6,7 @@ import {
   Hospital,
   HospitalTiming,
   PatientReferral,
+  PerformedBy,
   PoolQuota,
   SystemSettings,
   TherapyCategory,
@@ -131,7 +132,7 @@ export function computeDoctorQuota(
 
     const matchingRefs = hospitalMonthReferrals.filter((r) => {
       const t = therapyMap.get(r.therapy_id);
-      return t && t.performed_by === 'therapist' && t.category === category && r.gender === gender;
+      return t && t.performed_by !== 'doctor' && t.category === category && r.gender === gender;
     });
 
     const totalUsedHospital = matchingRefs.reduce((sum, r) => sum + r.total_days, 0);
@@ -173,9 +174,10 @@ export function computeDoctorQuota(
 export function getRemainingPoolQuota(
   summary: DoctorQuotaSummary,
   gender: Gender,
-  category: TherapyCategory
+  category: TherapyCategory,
+  performedBy: PerformedBy = 'therapist'
 ): PoolQuota | null {
-  if (category === 'doctor_procedure') return null;
+  if (performedBy === 'doctor') return null;
   if (gender === 'male' && category === 'long') return summary.maleLong;
   if (gender === 'male' && category === 'short') return summary.maleShort;
   if (gender === 'female' && category === 'long') return summary.femaleLong;
@@ -200,7 +202,7 @@ export function getBookedSlotCountForDate(
     const ref = refMap.get(s.referral_id);
     if (!ref || ref.gender !== gender) return false;
     const th = thMap.get(ref.therapy_id);
-    return th && th.performed_by === 'therapist' && th.category === category;
+    return th && th.performed_by !== 'doctor' && th.category === category;
   }).length;
 }
 
@@ -210,7 +212,7 @@ export function computeConsecutiveWorkingDates(params: {
   hospitalId: string;
   gender: Gender;
   category: TherapyCategory;
-  performedBy: 'doctor' | 'therapist';
+  performedBy: PerformedBy;
   holidays: Holiday[];
   settings: SystemSettings | undefined;
   sessions: TherapySession[];
@@ -247,7 +249,7 @@ export function computeConsecutiveWorkingDates(params: {
       continue;
     }
 
-    if (performedBy === 'therapist' && (category === 'long' || category === 'short')) {
+    if (performedBy !== 'doctor' && (category === 'long' || category === 'short')) {
       const cap = getDailyPoolCapacity(settings, gender, category);
       const booked = getBookedSlotCountForDate(
         cursor,
@@ -549,7 +551,7 @@ export function computeAvailableStartSlots(params: {
         const ref = refMap.get(s.referral_id);
         if (!ref || ref.gender !== gender) continue;
         const th = thMap.get(ref.therapy_id);
-        if (!th || th.performed_by !== 'therapist') continue;
+        if (!th || th.performed_by === 'doctor') continue;
 
         const parts = s.slot_time.split('-').map((p) => p.trim());
         const sStart = timeToMinutes(parts[0]);

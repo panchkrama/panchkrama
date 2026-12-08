@@ -29,6 +29,8 @@ import {
   THERAPY_PHOTO_PRESETS,
 } from '@/lib/therapy-images';
 import {
+  formatPerformedByLabel,
+  formatTherapyCategoryLabel,
   GlobalTherapyCatalogItem,
   PanchkramDataSnapshot,
   PerformedBy,
@@ -485,13 +487,12 @@ export function SuperAdminView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
                 {(
                   [
                     { id: 'all', label: 'All' },
-                    { id: 'doctor_procedure', label: 'Doctor' },
-                    { id: 'long', label: 'Long' },
-                    { id: 'short', label: 'Short' },
+                    { id: 'long', label: 'Long Therapy' },
+                    { id: 'short', label: 'Short Therapy' },
                   ] as const
                 ).map((c) => (
                   <button
@@ -531,12 +532,21 @@ export function SuperAdminView({
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                             t.category === 'long'
                               ? 'bg-teal-50 text-teal-800'
-                              : t.category === 'short'
-                                ? 'bg-sky-50 text-sky-800'
-                                : 'bg-amber-50 text-amber-800'
+                              : 'bg-sky-50 text-sky-800'
                           }`}
                         >
-                          {t.performed_by === 'doctor' ? 'DOCTOR' : t.category.toUpperCase()}
+                          {formatTherapyCategoryLabel(t.category)}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            t.performed_by === 'doctor'
+                              ? 'bg-amber-50 text-amber-800'
+                              : t.performed_by === 'doctor_supervision'
+                                ? 'bg-indigo-50 text-indigo-800'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {formatPerformedByLabel(t.performed_by)}
                         </span>
                         <span className="text-[11px] font-bold text-slate-700 tabular-nums">
                           {t.duration_minutes} mins
@@ -605,7 +615,6 @@ export function SuperAdminView({
               >
                 <option value="long">Long Therapy</option>
                 <option value="short">Short Therapy</option>
-                <option value="doctor_procedure">Doctor Procedure</option>
               </select>
             </div>
             <div>
@@ -619,6 +628,7 @@ export function SuperAdminView({
               >
                 <option value="therapist">Therapist</option>
                 <option value="doctor">Doctor Only</option>
+                <option value="doctor_supervision">Doctor Supervision</option>
               </select>
             </div>
           </div>

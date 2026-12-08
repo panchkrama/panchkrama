@@ -28,6 +28,8 @@ import {
 import { getSuggestedSamagriForTherapy } from '@/lib/panchakarma-items';
 import { createReferral, markSessionCompleted, updateReferralSamagri } from '@/lib/store';
 import {
+  formatPerformedByLabel,
+  formatTherapyCategoryLabel,
   Gender,
   PanchkramDataSnapshot,
   PatientReferral,
@@ -162,7 +164,7 @@ export function DoctorPortalView({
   const requestedDays = Math.max(1, Number(totalDays) || 1);
 
   const currentPool = selectedTherapy
-    ? getRemainingPoolQuota(quota, gender, selectedTherapy.category)
+    ? getRemainingPoolQuota(quota, gender, selectedTherapy.category, selectedTherapy.performed_by)
     : null;
   const isCurrentMonthExhausted =
     Boolean(currentPool) && currentPool!.remainingForDoctor < requestedDays;
@@ -235,14 +237,14 @@ export function DoctorPortalView({
       const effectiveStart =
         isCurrentMonthExhausted && earliestNextMonthDate ? earliestNextMonthDate : startDate;
       let autoSlotTime = '';
-      if (autoSchedule && selectedTherapy.performed_by === 'therapist') {
+      if (autoSchedule && selectedTherapy.performed_by !== 'doctor') {
         const { dates } = computeConsecutiveWorkingDates({
           startDateISO: effectiveStart,
           totalDays: requestedDays,
           hospitalId,
           gender,
           category: selectedTherapy.category,
-          performedBy: 'therapist',
+          performedBy: selectedTherapy.performed_by,
           holidays: snapshot.holidays,
           settings,
           sessions: snapshot.sessions,
@@ -319,7 +321,7 @@ export function DoctorPortalView({
   }
 
   const nextPoolCheck = selectedTherapy
-    ? getRemainingPoolQuota(nextMonthQuota, gender, selectedTherapy.category)
+    ? getRemainingPoolQuota(nextMonthQuota, gender, selectedTherapy.category, selectedTherapy.performed_by)
     : null;
 
   return (
@@ -759,12 +761,8 @@ export function DoctorPortalView({
                         {t.sr_no}. {t.name}
                       </p>
                       <p className="text-[10px] text-slate-500">
-                        {t.performed_by === 'doctor'
-                          ? 'Doctor Procedure'
-                          : t.category === 'long'
-                            ? 'Long Therapy'
-                            : 'Short Therapy'}{' '}
-                        • {t.duration_minutes} mins
+                        {formatTherapyCategoryLabel(t.category)} •{' '}
+                        {formatPerformedByLabel(t.performed_by)} • {t.duration_minutes} mins
                       </p>
                     </div>
                     <span className="font-bold text-slate-800 tabular-nums shrink-0">
@@ -805,11 +803,19 @@ export function DoctorPortalView({
                   </p>
                 </div>
               ) : (
-                <p className="text-[11px] font-semibold text-teal-800 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Available Quota: {currentPool?.remainingForDoctor} sessions left in{' '}
-                  {formatMonthLabel(currentMonth)}.
-                </p>
+                <div className="space-y-1">
+                  <p className="text-[11px] font-semibold text-teal-800 flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Available Quota: {currentPool?.remainingForDoctor} sessions left in{' '}
+                    {formatMonthLabel(currentMonth)}.
+                  </p>
+                  {selectedTherapy.performed_by === 'doctor_supervision' && (
+                    <p className="text-[11px] font-semibold text-indigo-800 flex items-center gap-1">
+                      <Stethoscope className="w-3.5 h-3.5" />
+                      Performed under Doctor Supervision • डॉक्टर की देखरेख में
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -860,7 +866,7 @@ export function DoctorPortalView({
             </div>
           </div>
 
-          {selectedTherapy?.performed_by === 'therapist' && (
+          {selectedTherapy && selectedTherapy.performed_by !== 'doctor' && (
             <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
               <div>
                 <p className="text-xs font-bold text-slate-800">

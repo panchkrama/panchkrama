@@ -42,6 +42,7 @@ import {
   updateReferralSamagri,
 } from '@/lib/store';
 import {
+  formatPerformedByLabel,
   Gender,
   PanchkramDataSnapshot,
   PatientReferral,
@@ -175,7 +176,7 @@ export function FloorPlannerView({
   const therapistTherapies = useMemo(
     () =>
       snapshot.therapies
-        .filter((t) => t.hospital_id === hospitalId && t.is_active && t.performed_by === 'therapist')
+        .filter((t) => t.hospital_id === hospitalId && t.is_active && t.performed_by !== 'doctor')
         .sort((a, b) => a.sr_no - b.sr_no),
     [snapshot.therapies, hospitalId]
   );
@@ -324,7 +325,7 @@ export function FloorPlannerView({
       hospitalId,
       gender: regGender,
       category: selectedRegTherapy.category,
-      performedBy: 'therapist',
+      performedBy: selectedRegTherapy.performed_by,
       holidays: snapshot.holidays,
       settings,
       sessions: snapshot.sessions,
@@ -915,9 +916,16 @@ export function FloorPlannerView({
                         )}
                       </div>
 
-                      <p className="text-[13px] font-semibold text-teal-800 mt-0.5">
-                        {th.name}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                        <p className="text-[13px] font-semibold text-teal-800">
+                          {th.name}
+                        </p>
+                        {th.performed_by === 'doctor_supervision' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800">
+                            {formatPerformedByLabel(th.performed_by)}
+                          </span>
+                        )}
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12px] text-slate-500 tabular-nums">
                         <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
@@ -1212,7 +1220,7 @@ export function FloorPlannerView({
                     snapshot.therapies
                   );
                   const pool = selectedRegTherapy
-                    ? getRemainingPoolQuota(dq, regGender, selectedRegTherapy.category)
+                    ? getRemainingPoolQuota(dq, regGender, selectedRegTherapy.category, selectedRegTherapy.performed_by)
                     : null;
                   return (
                     <option key={doc.id} value={doc.id}>
@@ -1254,7 +1262,8 @@ export function FloorPlannerView({
                   }`}
                 >
                   <span className="truncate">
-                    {t.sr_no}. {t.name} ({t.duration_minutes}m)
+                    {t.sr_no}. {t.name} ({t.duration_minutes}m
+                    {t.performed_by === 'doctor_supervision' ? ' • Dr. Sup.' : ''})
                   </span>
                   <span className="tabular-nums shrink-0 font-bold">₹{t.rate}</span>
                 </button>

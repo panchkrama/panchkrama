@@ -1,30 +1,30 @@
 export interface MasterTherapySeed {
   sr_no: number;
   name: string;
-  category: 'doctor_procedure' | 'long' | 'short';
-  performed_by: 'doctor' | 'therapist';
+  category: 'long' | 'short';
+  performed_by: 'therapist' | 'doctor' | 'doctor_supervision';
   duration_minutes: number;
   rate: number;
 }
 
 export const MASTER_THERAPIES_SEED: MasterTherapySeed[] = [
-  // A. Doctor-Performed Procedures (16 Items)
-  { sr_no: 1, name: 'Aanchana (Traction)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 50 },
-  { sr_no: 2, name: 'Agnikarma (Single Sitting)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 100 },
-  { sr_no: 3, name: 'Bhagna Bandhana (Fracture Bandage)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 30, rate: 90 },
-  { sr_no: 4, name: 'Bhedana (Eye)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 60 },
-  { sr_no: 5, name: 'Eshana / Probing', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 15, rate: 60 },
-  { sr_no: 6, name: 'Jaloukavacharana', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 30, rate: 70 },
-  { sr_no: 7, name: 'Kshara Karma (Full Course of treatment)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 30, rate: 1000 },
-  { sr_no: 8, name: 'Kshara Pathana (Full course of treatment)', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 30, rate: 1000 },
-  { sr_no: 9, name: 'Kshara sootra- Full Course', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 45, rate: 1000 },
-  { sr_no: 10, name: 'Kuttanam', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 50 },
-  { sr_no: 11, name: 'Neurotherapy', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 30, rate: 0 },
-  { sr_no: 12, name: 'Prachanna', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 60 },
-  { sr_no: 13, name: 'Siravyadha / Siravedha / Rakthamoksha', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 25, rate: 60 },
-  { sr_no: 14, name: 'Vamana', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 60, rate: 70 },
-  { sr_no: 15, name: 'Virechana', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 45, rate: 40 },
-  { sr_no: 16, name: 'Marma Chikitsa', category: 'doctor_procedure', performed_by: 'doctor', duration_minutes: 20, rate: 0 },
+  // A. Doctor-Performed Procedures (16 Items — categorized as Short or Long Therapy by duration)
+  { sr_no: 1, name: 'Aanchana (Traction)', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 50 },
+  { sr_no: 2, name: 'Agnikarma (Single Sitting)', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 100 },
+  { sr_no: 3, name: 'Bhagna Bandhana (Fracture Bandage)', category: 'short', performed_by: 'doctor', duration_minutes: 30, rate: 90 },
+  { sr_no: 4, name: 'Bhedana (Eye)', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 60 },
+  { sr_no: 5, name: 'Eshana / Probing', category: 'short', performed_by: 'doctor', duration_minutes: 15, rate: 60 },
+  { sr_no: 6, name: 'Jaloukavacharana', category: 'short', performed_by: 'doctor', duration_minutes: 30, rate: 70 },
+  { sr_no: 7, name: 'Kshara Karma (Full Course of treatment)', category: 'short', performed_by: 'doctor', duration_minutes: 30, rate: 1000 },
+  { sr_no: 8, name: 'Kshara Pathana (Full course of treatment)', category: 'short', performed_by: 'doctor', duration_minutes: 30, rate: 1000 },
+  { sr_no: 9, name: 'Kshara sootra- Full Course', category: 'long', performed_by: 'doctor', duration_minutes: 45, rate: 1000 },
+  { sr_no: 10, name: 'Kuttanam', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 50 },
+  { sr_no: 11, name: 'Neurotherapy', category: 'short', performed_by: 'doctor', duration_minutes: 30, rate: 0 },
+  { sr_no: 12, name: 'Prachanna', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 60 },
+  { sr_no: 13, name: 'Siravyadha / Siravedha / Rakthamoksha', category: 'short', performed_by: 'doctor', duration_minutes: 25, rate: 60 },
+  { sr_no: 14, name: 'Vamana', category: 'long', performed_by: 'doctor', duration_minutes: 60, rate: 70 },
+  { sr_no: 15, name: 'Virechana', category: 'long', performed_by: 'doctor', duration_minutes: 45, rate: 40 },
+  { sr_no: 16, name: 'Marma Chikitsa', category: 'short', performed_by: 'doctor', duration_minutes: 20, rate: 0 },
 
   // B. Long Panchakarma Therapies (26 Items)
   { sr_no: 17, name: 'Abhyanga', category: 'long', performed_by: 'therapist', duration_minutes: 45, rate: 110 },

@@ -47,6 +47,8 @@ import {
 } from '@/lib/therapy-images';
 import {
   DoctorDesignation,
+  formatPerformedByLabel,
+  formatTherapyCategoryLabel,
   PanchkramDataSnapshot,
   PerformedBy,
   RequiredItem,
@@ -461,9 +463,17 @@ export function AdminView({
       const parsed = lines.map((line, i) => {
         const parts = line.split(',').map((p) => p.trim());
         const name = parts[0];
-        const category = (parts[1] as TherapyCategory) || 'short';
-        const performed_by = (parts[2] as PerformedBy) || (category === 'doctor_procedure' ? 'doctor' : 'therapist');
+        const rawCat = (parts[1] ?? '').toLowerCase();
         const duration_minutes = Number(parts[3]) || 30;
+        const category: TherapyCategory =
+          rawCat === 'long' ? 'long' : rawCat === 'short' ? 'short' : duration_minutes >= 40 ? 'long' : 'short';
+        const rawPerf = (parts[2] ?? '').toLowerCase();
+        const performed_by: PerformedBy =
+          rawPerf === 'doctor_supervision' || rawPerf.includes('supervis')
+            ? 'doctor_supervision'
+            : rawPerf === 'doctor' || rawCat === 'doctor_procedure'
+              ? 'doctor'
+              : 'therapist';
         const rate = Number(parts[4]) || 0;
         return {
           sr_no: nextBaseSr + i,
@@ -994,13 +1004,12 @@ export function AdminView({
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
               {(
                 [
                   { id: 'all', label: 'All' },
-                  { id: 'doctor_procedure', label: 'Doctor' },
-                  { id: 'long', label: 'Long' },
-                  { id: 'short', label: 'Short' },
+                  { id: 'long', label: 'Long Therapy' },
+                  { id: 'short', label: 'Short Therapy' },
                 ] as const
               ).map((c) => (
                 <button
@@ -1040,12 +1049,21 @@ export function AdminView({
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           t.category === 'long'
                             ? 'bg-teal-50 text-teal-800'
-                            : t.category === 'short'
-                              ? 'bg-sky-50 text-sky-800'
-                              : 'bg-amber-50 text-amber-800'
+                            : 'bg-sky-50 text-sky-800'
                         }`}
                       >
-                        {t.performed_by === 'doctor' ? 'DOCTOR' : t.category.toUpperCase()}
+                        {formatTherapyCategoryLabel(t.category)}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          t.performed_by === 'doctor'
+                            ? 'bg-amber-50 text-amber-800'
+                            : t.performed_by === 'doctor_supervision'
+                              ? 'bg-indigo-50 text-indigo-800'
+                              : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {formatPerformedByLabel(t.performed_by)}
                       </span>
                       <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
                         {t.duration_minutes} mins
@@ -1358,7 +1376,6 @@ export function AdminView({
               >
                 <option value="long">Long Therapy</option>
                 <option value="short">Short Therapy</option>
-                <option value="doctor_procedure">Doctor Procedure</option>
               </select>
             </div>
             <div>
@@ -1372,6 +1389,7 @@ export function AdminView({
               >
                 <option value="therapist">Therapist</option>
                 <option value="doctor">Doctor Only</option>
+                <option value="doctor_supervision">Doctor Supervision</option>
               </select>
             </div>
           </div>
@@ -1556,7 +1574,7 @@ export function AdminView({
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
         title="Bulk Import Therapies (CSV)"
-        subtitle="Format per line: Name, long|short|doctor_procedure, therapist|doctor, Minutes, Rate"
+        subtitle="Format per line: Name, long|short, therapist|doctor|doctor_supervision, Minutes, Rate"
       >
         <form onSubmit={handleBulkImport} className="space-y-3">
           <textarea

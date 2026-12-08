@@ -8,8 +8,18 @@ export type UserRole =
 export type Gender = 'male' | 'female';
 export type StaffGender = 'male' | 'female' | 'na';
 export type DoctorDesignation = '' | 'MO' | 'SMO';
-export type TherapyCategory = 'long' | 'short' | 'doctor_procedure';
-export type PerformedBy = 'therapist' | 'doctor';
+export type TherapyCategory = 'long' | 'short';
+export type PerformedBy = 'therapist' | 'doctor' | 'doctor_supervision';
+
+export function formatTherapyCategoryLabel(category: TherapyCategory): string {
+  return category === 'long' ? 'Long Therapy' : 'Short Therapy';
+}
+
+export function formatPerformedByLabel(performedBy: PerformedBy): string {
+  if (performedBy === 'doctor') return 'Doctor Only';
+  if (performedBy === 'doctor_supervision') return 'Doctor Supervision';
+  return 'Therapist';
+}
 export type ReferralStatus = 'pending_plan' | 'active' | 'completed' | 'dropped_absent';
 export type SessionStatus = 'scheduled' | 'completed' | 'absent' | 'cancelled';
 export type PaymentMode = 'none' | 'cash' | 'upi' | 'receipt';

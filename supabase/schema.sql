@@ -65,8 +65,8 @@ CREATE TABLE IF NOT EXISTS therapies_master (
   hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
   sr_no INTEGER NOT NULL,
   name TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('long', 'short', 'doctor_procedure')),
-  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor')),
+  category TEXT NOT NULL CHECK (category IN ('long', 'short')),
+  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision')),
   duration_minutes INTEGER NOT NULL DEFAULT 30 CHECK (duration_minutes > 0),
   rate NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
   image_url TEXT DEFAULT '',
@@ -196,8 +196,8 @@ CREATE TABLE IF NOT EXISTS global_therapies_catalog (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   sr_no INTEGER NOT NULL,
   name TEXT NOT NULL UNIQUE,
-  category TEXT NOT NULL CHECK (category IN ('long', 'short', 'doctor_procedure')),
-  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor')),
+  category TEXT NOT NULL CHECK (category IN ('long', 'short')),
+  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision')),
   duration_minutes INTEGER NOT NULL DEFAULT 30 CHECK (duration_minutes > 0),
   rate NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
   image_url TEXT DEFAULT '',
@@ -227,6 +227,22 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS can_register_patients BOOLEAN NOT NUL
 ALTER TABLE users ADD COLUMN IF NOT EXISTS designation TEXT NOT NULL DEFAULT '';
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'doctor', 'therapist', 'nodal', 'incharge', 'district_officer'));
+
+ALTER TABLE therapies_master DROP CONSTRAINT IF EXISTS therapies_master_category_check;
+ALTER TABLE therapies_master DROP CONSTRAINT IF EXISTS therapies_master_performed_by_check;
+UPDATE therapies_master
+SET category = CASE WHEN duration_minutes >= 40 THEN 'long' ELSE 'short' END
+WHERE category = 'doctor_procedure';
+ALTER TABLE therapies_master ADD CONSTRAINT therapies_master_category_check CHECK (category IN ('long', 'short'));
+ALTER TABLE therapies_master ADD CONSTRAINT therapies_master_performed_by_check CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision'));
+
+ALTER TABLE global_therapies_catalog DROP CONSTRAINT IF EXISTS global_therapies_catalog_category_check;
+ALTER TABLE global_therapies_catalog DROP CONSTRAINT IF EXISTS global_therapies_catalog_performed_by_check;
+UPDATE global_therapies_catalog
+SET category = CASE WHEN duration_minutes >= 40 THEN 'long' ELSE 'short' END
+WHERE category = 'doctor_procedure';
+ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_category_check CHECK (category IN ('long', 'short'));
+ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_performed_by_check CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision'));
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);

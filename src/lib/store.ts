@@ -1036,7 +1036,7 @@ export async function createReferral(input: {
   let targetMonth = currentMonth;
   let rolledOverToNextMonth = false;
 
-  if (input.therapy.performed_by === 'therapist') {
+  if (input.therapy.performed_by !== 'doctor') {
     const summary = computeDoctorQuota(
       input.hospital_id,
       input.doctor_id,
@@ -1046,7 +1046,12 @@ export async function createReferral(input: {
       snap.referrals,
       snap.therapies
     );
-    const pool = getRemainingPoolQuota(summary, input.gender, input.therapy.category);
+    const pool = getRemainingPoolQuota(
+      summary,
+      input.gender,
+      input.therapy.category,
+      input.therapy.performed_by
+    );
     if (pool && pool.remainingForDoctor < input.total_days) {
       const nextMonth = getNextMonthKey(currentMonth);
       const nextSummary = computeDoctorQuota(
@@ -1058,7 +1063,12 @@ export async function createReferral(input: {
         snap.referrals,
         snap.therapies
       );
-      const nextPool = getRemainingPoolQuota(nextSummary, input.gender, input.therapy.category);
+      const nextPool = getRemainingPoolQuota(
+        nextSummary,
+        input.gender,
+        input.therapy.category,
+        input.therapy.performed_by
+      );
       if (!nextPool || nextPool.remainingForDoctor < input.total_days) {
         throw new Error(
           `Quota exhausted for both ${currentMonth} and ${nextMonth}. Available next month: ${nextPool?.remainingForDoctor ?? 0} sessions.`
@@ -1135,7 +1145,7 @@ export async function createReferral(input: {
       hospitalId: input.hospital_id,
       gender: input.gender,
       category: input.therapy.category,
-      performedBy: 'therapist',
+      performedBy: input.therapy.performed_by,
       holidays: snap.holidays,
       settings,
       sessions: snap.sessions,
