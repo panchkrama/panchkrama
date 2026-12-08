@@ -4,6 +4,7 @@ import {
   Gender,
   Holiday,
   Hospital,
+  HospitalTiming,
   PatientReferral,
   PoolQuota,
   SystemSettings,
@@ -423,4 +424,161 @@ export function computeTopTherapies(params: {
     revenue: Math.round(item.revenue),
     sharePercent: Math.round((item.count / totalSessions) * 100),
   }));
+}
+
+export function timeToMinutes(hhmm: string): number {
+  const m = hhmm.match(/(\d{1,2}):(\d{2})/);
+  if (!m) return 540; // 09:00
+  let h = Number(m[1]);
+  const mins = Number(m[2]);
+  if (/pm/i.test(hhmm) && h < 12) h += 12;
+  if (/am/i.test(hhmm) && h === 12) h = 0;
+  return h * 60 + mins;
+}
+
+export function minutesToHHmm(totalMins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMins));
+  const h = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const m = String(clamped % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+export function formatTime12h(hhmm: string): string {
+  const mins = timeToMinutes(hhmm);
+  const h24 = Math.floor(mins / 60);
+  const m = String(mins % 60).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${m} ${ampm}`;
+}
+
+export function formatSlotRangeDisplay(slotTime?: string): string {
+  if (!slotTime) return '';
+  if (slotTime.includes('-')) {
+    const [s, e] = slotTime.split('-').map((x) => x.trim());
+    return `${formatTime12h(s)} – ${formatTime12h(e)}`;
+  }
+  return slotTime;
+}
+
+export function getHospitalHoursForMonth(
+  hospitalId: string,
+  monthKey: string,
+  hospitalTimings: HospitalTiming[]
+): { openTime: string; closeTime: string; isCustom: boolean } {
+  const custom = hospitalTimings.find(
+    (t) => t.hospital_id === hospitalId && t.month_key === monthKey
+  );
+  if (custom) {
+    return { openTime: custom.open_time, closeTime: custom.close_time, isCustom: true };
+  }
+  const monthNum = Number(monthKey.split('-')[1] || 1);
+  // March (3) through September (9): 08:00 to 14:00; Oct-Feb: 09:00 to 15:00
+  if (monthNum >= 3 && monthNum <= 9) {
+    return { openTime: '08:00', closeTime: '14:00', isCustom: false };
+  }
+  return { openTime: '09:00', closeTime: '15:00', isCustom: false };
+}
+
+export interface AvailableTimeSlot {
+  startHHmm: string;
+  endHHmm: string;
+  value: string; // e.g. "09:00-09:45"
+  label: string; // e.g. "9:00 AM – 9:45 AM"
+  remainingStations: number;
+}
+
+export function computeAvailableStartSlots(params: {
+  dates: string[];
+  hospitalId: string;
+  gender: Gender;
+  durationMinutes: number;
+  hospitalTimings: HospitalTiming[];
+  settings: SystemSettings | undefined;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+}): AvailableTimeSlot[] {
+  const {
+    dates,
+    hospitalId,
+    gender,
+    durationMinutes,
+    hospitalTimings,
+    settings,
+    sessions,
+    referrals,
+    therapies,
+  } = params;
+
+  if (dates.length === 0) return [];
+
+  const stationCount = Math.max(
+    0,
+    gender === 'male'
+      ? settings?.active_male_therapists ?? 1
+      : settings?.active_female_therapists ?? 1
+  );
+  if (stationCount === 0) return [];
+
+  const refMap = new Map(referrals.map((r) => [r.id, r]));
+  const thMap = new Map(therapies.map((t) => [t.id, t]));
+
+  // Find earliest open and latest close across the requested dates to scan candidates
+  const dayHours = dates.map((d) =>
+    getHospitalHoursForMonth(hospitalId, getMonthKey(d), hospitalTimings)
+  );
+  const minOpen = Math.max(...dayHours.map((h) => timeToMinutes(h.openTime)));
+  const maxClose = Math.min(...dayHours.map((h) => timeToMinutes(h.closeTime)));
+
+  const results: AvailableTimeSlot[] = [];
+  const step = 15;
+
+  for (let startMin = minOpen; startMin + durationMinutes <= maxClose; startMin += step) {
+    const endMin = startMin + durationMinutes;
+    let minRemaining = stationCount;
+    let availableAllDays = true;
+
+    for (const d of dates) {
+      let overlaps = 0;
+      for (const s of sessions) {
+        if (s.hospital_id !== hospitalId) continue;
+        if (s.scheduled_date !== d) continue;
+        if (s.status !== 'scheduled' && s.status !== 'completed') continue;
+        if (!s.slot_time) continue;
+        const ref = refMap.get(s.referral_id);
+        if (!ref || ref.gender !== gender) continue;
+        const th = thMap.get(ref.therapy_id);
+        if (!th || th.performed_by !== 'therapist') continue;
+
+        const parts = s.slot_time.split('-').map((p) => p.trim());
+        const sStart = timeToMinutes(parts[0]);
+        const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + th.duration_minutes;
+
+        if (startMin < sEnd && sStart < endMin) {
+          overlaps++;
+        }
+      }
+      const rem = stationCount - overlaps;
+      if (rem <= 0) {
+        availableAllDays = false;
+        break;
+      }
+      minRemaining = Math.min(minRemaining, rem);
+    }
+
+    if (availableAllDays) {
+      const startHHmm = minutesToHHmm(startMin);
+      const endHHmm = minutesToHHmm(endMin);
+      results.push({
+        startHHmm,
+        endHHmm,
+        value: `${startHHmm}-${endHHmm}`,
+        label: `${formatTime12h(startHHmm)} – ${formatTime12h(endHHmm)}`,
+        remainingStations: minRemaining,
+      });
+    }
+  }
+
+  return results;
 }

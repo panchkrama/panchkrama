@@ -17,7 +17,15 @@ import {
   Upload,
   UserPlus,
 } from 'lucide-react';
-import { formatDisplayDate } from '@/lib/engine';
+import {
+  computeDoctorQuota,
+  formatDisplayDate,
+  formatMonthLabel,
+  formatTime12h,
+  getHospitalHoursForMonth,
+  getMonthKey,
+  getTodayISO,
+} from '@/lib/engine';
 import {
   addGalleryPhoto,
   addHoliday,
@@ -29,6 +37,7 @@ import {
   saveStaffUser,
   updateHospitalProfile,
   updateSystemSettings,
+  upsertHospitalTiming,
   upsertTherapy,
 } from '@/lib/store';
 import { uploadAssetFile } from '@/lib/supabase/client';
@@ -41,6 +50,7 @@ import {
   UserRole,
 } from '@/lib/types';
 import { Avatar } from './ui/Avatar';
+import { RotaryDurationDial } from './ui/RotaryDurationDial';
 import { SheetModal } from './ui/SheetModal';
 
 interface AdminViewProps {
@@ -75,6 +85,17 @@ export function AdminView({
   const [workDays, setWorkDays] = useState(String(settings?.working_days_per_month ?? 24));
   const [longPerDay, setLongPerDay] = useState(String(settings?.long_per_therapist_per_day ?? 5));
   const [shortPerDay, setShortPerDay] = useState(String(settings?.short_per_therapist_per_day ?? 5));
+
+  // Month-Wise Hospital Operating Hours State
+  const currentMonth = getMonthKey(getTodayISO());
+  const [timingMonth, setTimingMonth] = useState(currentMonth);
+  const effectiveMonthHours = getHospitalHoursForMonth(
+    hospitalId,
+    timingMonth,
+    snapshot.hospitalTimings
+  );
+  const [openTimeInput, setOpenTimeInput] = useState(effectiveMonthHours.openTime);
+  const [closeTimeInput, setCloseTimeInput] = useState(effectiveMonthHours.closeTime);
 
   // Add Additional Hospital Sheet
   const [addHospOpen, setAddHospOpen] = useState(false);
@@ -172,6 +193,43 @@ export function AdminView({
     () => snapshot.auditLogs.filter((a) => a.hospital_id === hospitalId),
     [snapshot.auditLogs, hospitalId]
   );
+
+  const activeDoctorsList = useMemo(
+    () => hospitalStaff.filter((u) => u.role === 'doctor' && u.is_active),
+    [hospitalStaff]
+  );
+
+  const activeTherapistsList = useMemo(
+    () => hospitalStaff.filter((u) => u.role === 'therapist' && u.is_active),
+    [hospitalStaff]
+  );
+
+  function handleTimingMonthChange(nextM: string) {
+    setTimingMonth(nextM);
+    const hrs = getHospitalHoursForMonth(hospitalId, nextM, snapshot.hospitalTimings);
+    setOpenTimeInput(hrs.openTime);
+    setCloseTimeInput(hrs.closeTime);
+  }
+
+  async function handleSaveMonthlyTiming(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await upsertHospitalTiming({
+        hospitalId,
+        monthKey: timingMonth,
+        openTime: openTimeInput,
+        closeTime: closeTimeInput,
+        actor: user,
+      });
+      await onRefresh();
+      showToast(
+        'ok',
+        `${formatMonthLabel(timingMonth)} hospital hours saved: ${formatTime12h(openTimeInput)} – ${formatTime12h(closeTimeInput)}.`
+      );
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Failed to save timings');
+    }
+  }
 
   async function handleSaveHospitalAndCapacity(e: React.FormEvent) {
     e.preventDefault();
@@ -485,6 +543,141 @@ export function AdminView({
 
       {/* Section 1: Hospital Profile & Dynamic Capacity */}
       {section === 'capacity' && (
+        <div className="space-y-4">
+          {/* Month-Wise Hospital Operating Hours (Admin Only) */}
+          <form onSubmit={handleSaveMonthlyTiming} className="ios-card p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[14px] font-bold text-slate-900">
+                  Monthly Hospital Timings • मासिक समय सारिणी
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Oct–Feb default 9:00 AM–3:00 PM • Mar–Sep default 8:00 AM–2:00 PM (Extendable)
+                </p>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 shrink-0">
+                {effectiveMonthHours.isCustom ? 'Custom' : 'Seasonal'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Month</label>
+                <input
+                  type="month"
+                  value={timingMonth}
+                  onChange={(e) => handleTimingMonthChange(e.target.value)}
+                  className="w-full h-10 px-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Open</label>
+                <input
+                  type="time"
+                  required
+                  value={openTimeInput}
+                  onChange={(e) => setOpenTimeInput(e.target.value)}
+                  className="w-full h-10 px-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Close</label>
+                <input
+                  type="time"
+                  required
+                  value={closeTimeInput}
+                  onChange={(e) => setCloseTimeInput(e.target.value)}
+                  className="w-full h-10 px-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="flex-1 h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+              >
+                Save / Extend Month Hours
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const m = Number(timingMonth.split('-')[1] || 1);
+                  setOpenTimeInput(m >= 3 && m <= 9 ? '08:00' : '09:00');
+                  setCloseTimeInput(m >= 3 && m <= 9 ? '14:00' : '15:00');
+                }}
+                className="px-3 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold"
+              >
+                Seasonal Default
+              </button>
+            </div>
+          </form>
+
+          {/* Doctor-Wise & Therapist-Wise Monthly Quota Overview for Admin */}
+          <div className="ios-card p-4 space-y-3">
+            <h3 className="text-[14px] font-bold text-slate-900">
+              Doctor Quota &amp; Therapist Activity ({formatMonthLabel(currentMonth)})
+            </h3>
+            {activeDoctorsList.length === 0 ? (
+              <p className="text-xs text-slate-500">Add Doctors in Staff tab to track quotas.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {activeDoctorsList.map((doc) => {
+                  const q = computeDoctorQuota(
+                    hospitalId,
+                    doc.id,
+                    currentMonth,
+                    settings,
+                    snapshot.users,
+                    snapshot.referrals,
+                    snapshot.therapies
+                  );
+                  return (
+                    <div key={doc.id} className="p-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between font-bold text-slate-900">
+                        <span>{doc.name}</span>
+                        <span className="text-teal-800 tabular-nums">
+                          {q.totalReferredPatients} refs • {q.doctorProceduresCount} doc procs
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 tabular-nums">
+                        M-L: {q.maleLong.usedByDoctor}/{q.maleLong.perDoctorQuota} • M-S:{' '}
+                        {q.maleShort.usedByDoctor}/{q.maleShort.perDoctorQuota} • F-L:{' '}
+                        {q.femaleLong.usedByDoctor}/{q.femaleLong.perDoctorQuota} • F-S:{' '}
+                        {q.femaleShort.usedByDoctor}/{q.femaleShort.perDoctorQuota}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeTherapistsList.length > 0 && (
+              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {activeTherapistsList.map((th) => {
+                  const completed = snapshot.sessions.filter(
+                    (s) =>
+                      s.hospital_id === hospitalId &&
+                      s.performed_by_user_id === th.id &&
+                      s.status === 'completed' &&
+                      s.scheduled_date.startsWith(currentMonth)
+                  );
+                  const rev = completed.reduce((sum, s) => sum + s.daily_fee_amount, 0);
+                  return (
+                    <div key={th.id} className="p-2.5 flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-800">
+                        {th.name} ({th.gender === 'male' ? 'M' : 'F'})
+                      </span>
+                      <span className="font-semibold text-emerald-800 tabular-nums">
+                        {completed.length} done • ₹{rev.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
         <form onSubmit={handleSaveHospitalAndCapacity} className="space-y-4">
           <div className="ios-card p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -637,6 +830,7 @@ export function AdminView({
             </button>
           </div>
         </form>
+        </div>
       )}
 
       {/* Section: Multi-Hospital Management by Admin */}
@@ -1237,33 +1431,27 @@ export function AdminView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                Duration (Mins)
-              </label>
-              <input
-                type="number"
-                min={5}
-                required
-                value={thDur}
-                onChange={(e) => setThDur(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                Fixed Rate (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                required
-                value={thRate}
-                onChange={(e) => setThRate(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-              />
-            </div>
+          {/* Animated Circular Touch Rotary Dialer (5-min steps) */}
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3">
+            <RotaryDurationDial
+              value={Number(thDur) || 20}
+              onChange={(mins) => setThDur(String(mins))}
+              label="Spin to Set Duration"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              Fixed Rate (₹)
+            </label>
+            <input
+              type="number"
+              min={0}
+              required
+              value={thRate}
+              onChange={(e) => setThRate(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+            />
           </div>
 
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">

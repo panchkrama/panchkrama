@@ -12,6 +12,7 @@ import {
   computeEmployeeOfTheMonth,
   formatDisplayDate,
   formatMonthLabel,
+  formatSlotRangeDisplay,
   getMonthKey,
   getTodayISO,
 } from '@/lib/engine';
@@ -25,7 +26,11 @@ interface ReportsViewProps {
 }
 
 export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
-  const [monthKey, setMonthKey] = useState(getMonthKey(getTodayISO()));
+  const today = getTodayISO();
+  const [rangeMode, setRangeMode] = useState<'month' | 'custom'>('month');
+  const [monthKey, setMonthKey] = useState(getMonthKey(today));
+  const [fromDate, setFromDate] = useState(`${getMonthKey(today)}-01`);
+  const [toDate, setToDate] = useState(today);
   const [query, setQuery] = useState('');
 
   const userHospital = snapshot.hospitals.find((h) => h.id === user.hospital_id);
@@ -59,30 +64,37 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
     [snapshot.referrals]
   );
 
-  const monthReferrals = useMemo(
-    () =>
-      snapshot.referrals.filter(
-        (r) =>
-          isHospitalAllowed(r.hospital_id) &&
-          r.quota_month === monthKey &&
-          r.status !== 'dropped_absent'
-      ),
-    [snapshot.referrals, hospitalId, monthKey]
+  const matchesDateFilter = React.useCallback(
+    (dateStr: string) => {
+      if (rangeMode === 'month') return dateStr.startsWith(monthKey);
+      return dateStr >= fromDate && dateStr <= toDate;
+    },
+    [rangeMode, monthKey, fromDate, toDate]
   );
 
-  const monthCompletedSessions = useMemo(
+  const periodReferrals = useMemo(
+    () =>
+      snapshot.referrals.filter((r) => {
+        if (!isHospitalAllowed(r.hospital_id) || r.status === 'dropped_absent') return false;
+        if (rangeMode === 'month') return r.quota_month === monthKey;
+        return matchesDateFilter(r.created_at.slice(0, 10));
+      }),
+    [snapshot.referrals, isHospitalAllowed, rangeMode, monthKey, matchesDateFilter]
+  );
+
+  const periodCompletedSessions = useMemo(
     () =>
       snapshot.sessions.filter(
         (s) =>
           isHospitalAllowed(s.hospital_id) &&
           s.status === 'completed' &&
-          s.scheduled_date.startsWith(monthKey)
+          matchesDateFilter(s.scheduled_date)
       ),
-    [snapshot.sessions, hospitalId, monthKey]
+    [snapshot.sessions, isHospitalAllowed, matchesDateFilter]
   );
 
-  const totalGenerated = monthReferrals.reduce((sum, r) => sum + r.total_fee, 0);
-  const totalCollected = monthReferrals.reduce((sum, r) => sum + r.paid_fee, 0);
+  const totalGenerated = periodReferrals.reduce((sum, r) => sum + r.total_fee, 0);
+  const totalCollected = periodReferrals.reduce((sum, r) => sum + r.paid_fee, 0);
   const totalPending = Math.max(0, totalGenerated - totalCollected);
 
   const doctorBreakdown = useMemo(() => {
@@ -90,7 +102,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
       string,
       { name: string; patients: number; sessions: number; revenue: number }
     >();
-    for (const r of monthReferrals) {
+    for (const r of periodReferrals) {
       const doc = userMap.get(r.doctor_id);
       const prev = map.get(r.doctor_id) ?? {
         name: doc?.name ?? 'Doctor',
@@ -106,11 +118,11 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
       });
     }
     return Array.from(map.values()).sort((a, b) => b.revenue - a.revenue);
-  }, [monthReferrals, userMap]);
+  }, [periodReferrals, userMap]);
 
   const therapistBreakdown = useMemo(() => {
     const map = new Map<string, { id: string; name: string; sessions: number; revenue: number }>();
-    for (const s of monthCompletedSessions) {
+    for (const s of periodCompletedSessions) {
       if (!s.performed_by_user_id) continue;
       const u = userMap.get(s.performed_by_user_id);
       if (!u || u.role !== 'therapist') continue;
@@ -125,11 +137,11 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
     return Array.from(map.values()).sort(
       (a, b) => b.revenue - a.revenue || b.sessions - a.sessions
     );
-  }, [monthCompletedSessions, userMap]);
+  }, [periodCompletedSessions, userMap]);
 
   const therapyBreakdown = useMemo(() => {
     const map = new Map<string, { name: string; category: string; sessions: number; revenue: number }>();
-    for (const s of monthCompletedSessions) {
+    for (const s of periodCompletedSessions) {
       const ref = refMap.get(s.referral_id);
       if (!ref) continue;
       const th = therapyMap.get(ref.therapy_id);
@@ -148,7 +160,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
       });
     }
     return Array.from(map.values()).sort((a, b) => b.sessions - a.sessions);
-  }, [monthCompletedSessions, refMap, therapyMap]);
+  }, [periodCompletedSessions, refMap, therapyMap]);
 
   const eom = computeEmployeeOfTheMonth({
     hospitalId: hospitalId === 'ALL_DISTRICT' ? undefined : hospitalId,
@@ -156,10 +168,10 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
     users: snapshot.users,
     referrals: snapshot.referrals,
     sessions: snapshot.sessions,
-    monthKey,
+    monthKey: rangeMode === 'month' ? monthKey : getMonthKey(toDate),
   });
 
-  // Global Patient / Therapy Search results
+  // Global Patient / Therapy / Reg # Search
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -169,24 +181,30 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
         const th = therapyMap.get(r.therapy_id);
         return (
           r.patient_name.toLowerCase().includes(q) ||
+          (r.registration_no?.toLowerCase().includes(q) ?? false) ||
           r.patient_mobile.includes(q) ||
           (th?.name.toLowerCase().includes(q) ?? false)
         );
       })
       .slice(0, 15);
-  }, [query, snapshot.referrals, therapyMap, hospitalId]);
+  }, [query, snapshot.referrals, therapyMap, isHospitalAllowed]);
+
+  const reportPeriodLabel =
+    rangeMode === 'month'
+      ? formatMonthLabel(monthKey)
+      : `${formatDisplayDate(fromDate)} – ${formatDisplayDate(toDate)}`;
 
   return (
     <div className="space-y-4">
-      {/* Screen Controls (Hidden on Print) */}
+      {/* Screen Controls (Hidden on Print / PDF) */}
       <div className="ios-card p-3.5 space-y-3 no-print">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-[15px] font-extrabold text-slate-900 flex items-center gap-1.5">
               <FileText className="w-4 h-4 text-teal-700" />
-              Monthly Reports &amp; Global Search
+              Reports &amp; PDF Export
             </h2>
-            <p className="text-[11px] text-slate-500">मासिक वित्तीय एवं पंचकर्म रिपोर्ट</p>
+            <p className="text-[11px] text-slate-500">मासिक या कस्टम दिनांक पीडीएफ रिपोर्ट</p>
           </div>
           <button
             type="button"
@@ -194,38 +212,99 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
             className="h-10 px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
           >
             <Printer className="w-4 h-4" />
-            Print A4
+            Save PDF / Print
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Report Month
-            </label>
-            <input
-              type="month"
-              value={monthKey}
-              onChange={(e) => setMonthKey(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl bg-slate-100 text-xs font-bold tabular-nums"
-            />
+        {/* Monthly vs Custom Date Range Segmented Toggle */}
+        <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setRangeMode('month')}
+            className={`py-1.5 rounded-lg ${
+              rangeMode === 'month' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+            }`}
+          >
+            Monthly Report
+          </button>
+          <button
+            type="button"
+            onClick={() => setRangeMode('custom')}
+            className={`py-1.5 rounded-lg ${
+              rangeMode === 'custom' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+            }`}
+          >
+            Custom Date Range
+          </button>
+        </div>
+
+        {rangeMode === 'month' ? (
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Report Month
+              </label>
+              <input
+                type="month"
+                value={monthKey}
+                onChange={(e) => setMonthKey(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-slate-100 text-xs font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Global Search
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Patient, Reg #, therapy..."
+                  className="w-full h-10 pl-8 pr-2.5 rounded-xl bg-slate-100 text-xs"
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Global Search
-            </label>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  From Date
+                </label>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl bg-slate-100 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  To Date
+                </label>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-xl bg-slate-100 text-xs font-bold tabular-nums"
+                />
+              </div>
+            </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Patient / therapy..."
+                placeholder="Global search patient, Reg #, therapy..."
                 className="w-full h-10 pl-8 pr-2.5 rounded-xl bg-slate-100 text-xs"
               />
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Global Search Hits (Screen Only) */}
@@ -246,7 +325,8 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900">
                         {r.patient_name} ({r.age}
-                        {r.gender === 'male' ? 'M' : 'F'})
+                        {r.gender === 'male' ? 'M' : 'F'}){' '}
+                        {r.registration_no ? `• Reg #${r.registration_no}` : ''}
                       </p>
                       <p className="text-teal-800 font-medium truncate">
                         {th?.name} • {r.total_days}d • Ref: {doc?.name}
@@ -266,7 +346,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
         </div>
       )}
 
-      {/* A4 Printable Header (Visible on Print + Clean Summary Card on Screen) */}
+      {/* A4 Printable / PDF Summary */}
       <div className="ios-card p-5 space-y-5">
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <PanchkramLogo size="md" hospitalLogoUrl={selectedHospital?.logo_url} />
@@ -280,7 +360,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
               {selectedHospital?.address ?? `${districtHospitals.length} Hospitals`}
             </p>
             <p className="text-xs font-bold text-teal-800 mt-1">
-              Monthly Panchakarma Report • {formatMonthLabel(monthKey)}
+              Panchakarma Report • {reportPeriodLabel}
             </p>
           </div>
         </div>
@@ -308,7 +388,8 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           <div className="rounded-xl bg-sky-50 border border-sky-200/70 p-3">
             <p className="text-[11px] font-semibold text-sky-800">Completed</p>
             <p className="text-lg font-extrabold text-sky-900 tabular-nums">
-              {monthCompletedSessions.length} <span className="text-xs font-medium">sessions</span>
+              {periodCompletedSessions.length}{' '}
+              <span className="text-xs font-medium">sessions</span>
             </p>
           </div>
         </div>
@@ -341,7 +422,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           </h3>
           <div className="divide-y divide-slate-100 border border-slate-200/70 rounded-xl">
             {doctorBreakdown.length === 0 ? (
-              <p className="p-3 text-xs text-slate-500">No referrals for this month.</p>
+              <p className="p-3 text-xs text-slate-500">No referrals for this period.</p>
             ) : (
               doctorBreakdown.map((d) => (
                 <div key={d.name} className="px-3.5 py-2.5 flex items-center justify-between text-xs">
@@ -395,7 +476,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           </h3>
           <div className="divide-y divide-slate-100 border border-slate-200/70 rounded-xl">
             {therapyBreakdown.length === 0 ? (
-              <p className="p-3 text-xs text-slate-500">No completed therapies this month.</p>
+              <p className="p-3 text-xs text-slate-500">No completed therapies in this period.</p>
             ) : (
               therapyBreakdown.map((tb) => (
                 <div key={tb.name} className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
@@ -409,6 +490,40 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           </div>
         </div>
 
+        {/* Detailed Completed Session Log (included in PDF) */}
+        {periodCompletedSessions.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Completed Sessions Log ({periodCompletedSessions.length})
+            </h3>
+            <div className="divide-y divide-slate-100 border border-slate-200/70 rounded-xl">
+              {periodCompletedSessions.map((s) => {
+                const ref = refMap.get(s.referral_id);
+                const th = ref ? therapyMap.get(ref.therapy_id) : undefined;
+                const perf = s.performed_by_user_id ? userMap.get(s.performed_by_user_id) : undefined;
+                return (
+                  <div key={s.id} className="px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">
+                        {ref?.patient_name}{' '}
+                        {ref?.registration_no ? `(Reg #${ref.registration_no})` : ''} — {th?.name}
+                      </p>
+                      <p className="text-slate-500 tabular-nums">
+                        {formatDisplayDate(s.scheduled_date)}
+                        {s.slot_time ? ` • ${formatSlotRangeDisplay(s.slot_time)}` : ''} •{' '}
+                        {th?.duration_minutes ?? 30}m • {perf?.name ?? 'Staff'}
+                      </p>
+                    </div>
+                    <span className="font-bold text-slate-800 tabular-nums shrink-0">
+                      ₹{s.daily_fee_amount}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Print Footer Signatures */}
         <div className="hidden print:grid grid-cols-3 gap-8 pt-10 text-center text-xs text-slate-700">
           <div className="border-t border-slate-400 pt-1.5">Panchakarma Therapist</div>
@@ -418,7 +533,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           </div>
         </div>
         <p className="hidden print:block text-[10px] text-slate-400 text-right">
-          Generated on {formatDisplayDate(getTodayISO())} via पंचक्रम (PanchKram)
+          Generated on {formatDisplayDate(today)} via पंचक्रम (PanchKram)
         </p>
       </div>
     </div>

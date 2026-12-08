@@ -17,6 +17,7 @@ import {
   Gender,
   Holiday,
   Hospital,
+  HospitalTiming,
   PanchkramDataSnapshot,
   PatientReferral,
   PaymentMode,
@@ -51,6 +52,7 @@ export function emptySnapshot(): PanchkramDataSnapshot {
     sessions: [],
     auditLogs: [],
     galleryPhotos: [],
+    hospitalTimings: [],
   };
 }
 
@@ -79,7 +81,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
   }
   const client = getSupabaseClient();
 
-  const [h, u, st, hol, th, ref, ses, aud, gal] = await Promise.all([
+  const [h, u, st, hol, th, ref, ses, aud, gal, tim] = await Promise.all([
     client.from('hospitals').select('*').order('created_at', { ascending: true }),
     client.from('users').select('*').order('created_at', { ascending: true }),
     client.from('system_settings').select('*'),
@@ -89,6 +91,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     client.from('therapy_sessions').select('*').order('scheduled_date', { ascending: true }),
     client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
     client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
+    client.from('hospital_timings').select('*').order('month_key', { ascending: true }),
   ]);
 
   if (h.error) throw new Error(h.error.message);
@@ -109,6 +112,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     sessions: (ses.data ?? []) as TherapySession[],
     auditLogs: (aud.data ?? []) as AuditLog[],
     galleryPhotos: (gal.data ?? []) as GalleryPhoto[],
+    hospitalTimings: (tim.data ?? []) as HospitalTiming[],
   };
 }
 
@@ -461,6 +465,37 @@ export async function bulkImportTherapies(
   if (error) throw new Error(error.message);
 }
 
+export async function upsertHospitalTiming(input: {
+  hospitalId: string;
+  monthKey: string;
+  openTime: string;
+  closeTime: string;
+  actor: User;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('hospital_timings').upsert(
+    {
+      hospital_id: input.hospitalId,
+      month_key: input.monthKey,
+      open_time: input.openTime,
+      close_time: input.closeTime,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'hospital_id,month_key' }
+  );
+  if (error) throw new Error(error.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: input.hospitalId,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'hospital_timings',
+    entity_id: input.monthKey,
+    action_summary: `Set ${input.monthKey} hospital hours to ${input.openTime}–${input.closeTime}`,
+    reason: 'Admin monthly timing update',
+  });
+}
+
 export async function bulkUpdateCategoryDuration(
   hospitalId: string,
   category: 'long' | 'short',
@@ -477,6 +512,7 @@ export async function bulkUpdateCategoryDuration(
 
 export async function createReferral(input: {
   hospital_id: string;
+  registration_no?: string;
   patient_name: string;
   age: number;
   gender: Gender;
@@ -485,6 +521,7 @@ export async function createReferral(input: {
   therapy: TherapyMaster;
   total_days: number;
   start_date?: string;
+  slot_time?: string;
   auto_schedule?: boolean;
   notes?: string;
 }): Promise<{ referral: PatientReferral; quotaMonthUsed: string; rolledOverToNextMonth: boolean }> {
@@ -534,6 +571,7 @@ export async function createReferral(input: {
   const referral: PatientReferral = {
     id: referralId,
     hospital_id: input.hospital_id,
+    registration_no: input.registration_no?.trim() ?? '',
     patient_name: input.patient_name.trim(),
     age: input.age,
     gender: input.gender,
@@ -606,6 +644,7 @@ export async function createReferral(input: {
         scheduled_date: dt,
         performed_by_user_id: null,
         status: 'scheduled',
+        slot_time: input.slot_time ?? '',
         daily_fee_amount: input.therapy.rate,
         is_fee_paid: input.therapy.rate === 0,
         payment_mode: 'none',
@@ -792,6 +831,7 @@ export async function markSessionAbsent(
       scheduled_date: rescheduledTo,
       performed_by_user_id: null,
       status: 'scheduled',
+      slot_time: ses.slot_time ?? '',
       daily_fee_amount: ses.daily_fee_amount,
       is_fee_paid: ses.is_fee_paid,
       payment_mode: ses.payment_mode,

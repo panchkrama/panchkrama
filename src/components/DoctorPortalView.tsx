@@ -13,6 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  computeAvailableStartSlots,
+  computeConsecutiveWorkingDates,
   computeDoctorQuota,
   findEarliestAvailableDateInMonth,
   formatDisplayDate,
@@ -54,6 +56,7 @@ export function DoctorPortalView({
   const [toast, setToast] = useState<{ type: 'ok' | 'warn'; msg: string } | null>(null);
 
   // Referral Form State
+  const [registrationNo, setRegistrationNo] = useState('');
   const [patientName, setPatientName] = useState('');
   const [age, setAge] = useState('42');
   const [gender, setGender] = useState<Gender>('male');
@@ -210,8 +213,39 @@ export function DoctorPortalView({
     setFormError('');
     setSubmitting(true);
     try {
+      const effectiveStart =
+        isCurrentMonthExhausted && earliestNextMonthDate ? earliestNextMonthDate : startDate;
+      let autoSlotTime = '';
+      if (autoSchedule && selectedTherapy.performed_by === 'therapist') {
+        const { dates } = computeConsecutiveWorkingDates({
+          startDateISO: effectiveStart,
+          totalDays: requestedDays,
+          hospitalId,
+          gender,
+          category: selectedTherapy.category,
+          performedBy: 'therapist',
+          holidays: snapshot.holidays,
+          settings,
+          sessions: snapshot.sessions,
+          referrals: snapshot.referrals,
+          therapies: snapshot.therapies,
+        });
+        const slots = computeAvailableStartSlots({
+          dates,
+          hospitalId,
+          gender,
+          durationMinutes: selectedTherapy.duration_minutes,
+          hospitalTimings: snapshot.hospitalTimings,
+          settings,
+          sessions: snapshot.sessions,
+          referrals: snapshot.referrals,
+          therapies: snapshot.therapies,
+        });
+        autoSlotTime = slots[0]?.value ?? '';
+      }
       const res = await createReferral({
         hospital_id: hospitalId,
+        registration_no: registrationNo,
         patient_name: patientName,
         age: Number(age) || 35,
         gender,
@@ -219,12 +253,14 @@ export function DoctorPortalView({
         doctor_id: effectiveDoctor.id,
         therapy: selectedTherapy,
         total_days: requestedDays,
-        start_date: isCurrentMonthExhausted && earliestNextMonthDate ? earliestNextMonthDate : startDate,
+        start_date: effectiveStart,
+        slot_time: autoSlotTime,
         auto_schedule: autoSchedule,
         notes,
       });
       await onRefresh();
       setShowReferSheet(false);
+      setRegistrationNo('');
       setPatientName('');
       setPatientMobile('');
       setNotes('');
@@ -400,8 +436,13 @@ export function DoctorPortalView({
                 <div key={ref.id} className="ios-card p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="text-[15px] font-bold text-slate-900">{ref.patient_name}</h4>
+                        {ref.registration_no && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 tabular-nums">
+                            Reg #{ref.registration_no}
+                          </span>
+                        )}
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                           {ref.age}
                           {ref.gender === 'male' ? 'M' : 'F'}
@@ -512,33 +553,43 @@ export function DoctorPortalView({
         </div>
       )}
 
-      {/* Tab 3: Fellow Doctors Basic Patient Count Summary */}
+      {/* Tab 3: Fellow Doctors Quota & Patient Summary (Read-Only) */}
       {subTab === 'fellow_docs' && (
         <div className="ios-card divide-y divide-slate-100">
           {activeDoctors.map((doc) => {
             const docRefs = snapshot.referrals.filter(
               (r) => r.hospital_id === hospitalId && r.doctor_id === doc.id && r.quota_month === currentMonth
             );
-            const activeCnt = docRefs.filter((r) => r.status === 'active' || r.status === 'pending_plan').length;
-            const doneCnt = docRefs.filter((r) => r.status === 'completed').length;
+            const docQ = computeDoctorQuota(
+              hospitalId,
+              doc.id,
+              currentMonth,
+              settings,
+              snapshot.users,
+              snapshot.referrals,
+              snapshot.therapies
+            );
             return (
-              <div key={doc.id} className="p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
-                    <Users className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
+              <div key={doc.id} className="p-4 space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
                     <p className="text-[14px] font-bold text-slate-900 truncate">
                       {doc.name} {doc.id === effectiveDoctor.id ? '(You)' : ''}
                     </p>
-                    <p className="text-xs text-slate-500">
-                      {activeCnt} active • {doneCnt} completed
-                    </p>
                   </div>
+                  <span className="text-xs font-extrabold text-teal-800 tabular-nums shrink-0">
+                    {docRefs.length} pts
+                  </span>
                 </div>
-                <span className="text-sm font-extrabold text-slate-900 tabular-nums shrink-0">
-                  {docRefs.length} pts
-                </span>
+                <p className="text-[11px] text-slate-600 tabular-nums pl-10">
+                  Used Quota: M-Long {docQ.maleLong.usedByDoctor}/{docQ.maleLong.perDoctorQuota} •
+                  M-Short {docQ.maleShort.usedByDoctor}/{docQ.maleShort.perDoctorQuota} • F-Long{' '}
+                  {docQ.femaleLong.usedByDoctor}/{docQ.femaleLong.perDoctorQuota} • F-Short{' '}
+                  {docQ.femaleShort.usedByDoctor}/{docQ.femaleShort.perDoctorQuota}
+                </p>
               </div>
             );
           })}
@@ -554,7 +605,19 @@ export function DoctorPortalView({
       >
         <form onSubmit={handleSubmitReferral} className="space-y-3.5">
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="col-span-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Reg No. • पंजीकरण
+              </label>
+              <input
+                type="text"
+                value={registrationNo}
+                onChange={(e) => setRegistrationNo(e.target.value)}
+                placeholder="OPD-101"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Patient Name *
               </label>

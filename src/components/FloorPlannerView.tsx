@@ -11,23 +11,35 @@ import {
   Lock,
   Pencil,
   Phone,
+  Plus,
   Search,
+  Users,
   XCircle,
 } from 'lucide-react';
 import {
+  computeAvailableStartSlots,
   computeConsecutiveWorkingDates,
+  computeDoctorQuota,
   formatDisplayDate,
+  formatMonthLabel,
+  formatSlotRangeDisplay,
+  formatTime12h,
+  getHospitalHoursForMonth,
+  getMonthKey,
+  getRemainingPoolQuota,
   getTodayISO,
 } from '@/lib/engine';
 import {
   adminEditPastSession,
   closeReferralCourse,
+  createReferral,
   markSessionAbsent,
   markSessionCompleted,
   planReferralSlots,
   recordSessionOrReferralPayment,
 } from '@/lib/store';
 import {
+  Gender,
   PanchkramDataSnapshot,
   PatientReferral,
   PaymentMode,
@@ -43,7 +55,7 @@ interface FloorPlannerViewProps {
   onRefresh: () => Promise<void>;
 }
 
-type FloorFilter = 'today' | 'pending_plan' | 'all_active' | 'dropped';
+type FloorFilter = 'today' | 'pending_plan' | 'all_active' | 'dropped' | 'peers';
 
 export function FloorPlannerView({
   user,
@@ -52,6 +64,7 @@ export function FloorPlannerView({
   onRefresh,
 }: FloorPlannerViewProps) {
   const today = getTodayISO();
+  const currentMonth = getMonthKey(today);
   const [selectedDate, setSelectedDate] = useState(today);
   const [filter, setFilter] = useState<FloorFilter>('today');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>(
@@ -66,7 +79,24 @@ export function FloorPlannerView({
   // Plan Consecutive Dates Sheet
   const [planningRef, setPlanningRef] = useState<PatientReferral | null>(null);
   const [planStartDate, setPlanStartDate] = useState(today);
-  const [planSlotTime, setPlanSlotTime] = useState('09:30 AM');
+  const [planSlotTime, setPlanSlotTime] = useState('');
+
+  // Therapist Direct Patient Registration & Slot Booking Sheet
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [regNo, setRegNo] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regAge, setRegAge] = useState('40');
+  const [regGender, setRegGender] = useState<Gender>(
+    user.gender === 'female' ? 'female' : 'male'
+  );
+  const [regMobile, setRegMobile] = useState('');
+  const [regDoctorId, setRegDoctorId] = useState('');
+  const [regTherapySearch, setRegTherapySearch] = useState('');
+  const [regTherapyId, setRegTherapyId] = useState('');
+  const [regDays, setRegDays] = useState('7');
+  const [regStartDate, setRegStartDate] = useState(today);
+  const [regSlotTime, setRegSlotTime] = useState('');
+  const [regError, setRegError] = useState('');
 
   // Payment / Complete Sheet
   const [payingTarget, setPayingTarget] = useState<{
@@ -104,8 +134,52 @@ export function FloorPlannerView({
     [snapshot.users]
   );
   const settings = snapshot.settings.find((s) => s.hospital_id === hospitalId);
-
   const isReadOnly = user.role === 'incharge' || user.role === 'district_officer';
+
+  const activeDoctors = useMemo(
+    () =>
+      snapshot.users.filter(
+        (u) => u.hospital_id === hospitalId && u.role === 'doctor' && u.is_active
+      ),
+    [snapshot.users, hospitalId]
+  );
+
+  const activeTherapists = useMemo(
+    () =>
+      snapshot.users.filter(
+        (u) => u.hospital_id === hospitalId && u.role === 'therapist' && u.is_active
+      ),
+    [snapshot.users, hospitalId]
+  );
+
+  const therapistTherapies = useMemo(
+    () =>
+      snapshot.therapies
+        .filter((t) => t.hospital_id === hospitalId && t.is_active && t.performed_by === 'therapist')
+        .sort((a, b) => a.sr_no - b.sr_no),
+    [snapshot.therapies, hospitalId]
+  );
+
+  const filteredRegTherapies = useMemo(() => {
+    const q = regTherapySearch.trim().toLowerCase();
+    if (!q) return therapistTherapies;
+    return therapistTherapies.filter(
+      (t) => t.name.toLowerCase().includes(q) || String(t.sr_no) === q
+    );
+  }, [therapistTherapies, regTherapySearch]);
+
+  const selectedRegTherapy = useMemo(
+    () => therapistTherapies.find((t) => t.id === regTherapyId) ?? therapistTherapies[0],
+    [therapistTherapies, regTherapyId]
+  );
+
+  const activeRegDoctorId = regDoctorId || activeDoctors[0]?.id || '';
+
+  const activeDateHours = getHospitalHoursForMonth(
+    hospitalId,
+    getMonthKey(selectedDate),
+    snapshot.hospitalTimings
+  );
 
   const hospitalReferrals = useMemo(
     () => snapshot.referrals.filter((r) => r.hospital_id === hospitalId),
@@ -123,6 +197,7 @@ export function FloorPlannerView({
           const q = search.toLowerCase();
           return (
             r.patient_name.toLowerCase().includes(q) ||
+            (r.registration_no?.toLowerCase().includes(q) ?? false) ||
             (th?.name.toLowerCase().includes(q) ?? false)
           );
         }
@@ -144,7 +219,6 @@ export function FloorPlannerView({
         if (!ref) return false;
         const th = therapyMap.get(ref.therapy_id);
         if (!th) return false;
-        // Therapists primarily operate therapist-administered sessions
         if (user.role === 'therapist' && th.performed_by === 'doctor') return false;
         if (genderFilter !== 'all' && ref.gender !== genderFilter) return false;
 
@@ -159,6 +233,7 @@ export function FloorPlannerView({
           const q = search.toLowerCase();
           if (
             !ref.patient_name.toLowerCase().includes(q) &&
+            !(ref.registration_no?.toLowerCase().includes(q) ?? false) &&
             !th.name.toLowerCase().includes(q) &&
             !ref.patient_mobile.includes(q)
           ) {
@@ -180,7 +255,7 @@ export function FloorPlannerView({
     search,
   ]);
 
-  // Live consecutive dates preview for planning sheet
+  // Live consecutive dates + collision-free available time slots for Planning Sheet
   const planPreview = useMemo(() => {
     if (!planningRef) return null;
     const th = therapyMap.get(planningRef.therapy_id);
@@ -190,7 +265,7 @@ export function FloorPlannerView({
     ).length;
     const remainingDays = Math.max(1, planningRef.total_days - completedCount);
 
-    return computeConsecutiveWorkingDates({
+    const dateRes = computeConsecutiveWorkingDates({
       startDateISO: planStartDate,
       totalDays: remainingDays,
       hospitalId,
@@ -203,7 +278,52 @@ export function FloorPlannerView({
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
     });
+
+    const slots = computeAvailableStartSlots({
+      dates: dateRes.dates,
+      hospitalId,
+      gender: planningRef.gender,
+      durationMinutes: th.duration_minutes,
+      hospitalTimings: snapshot.hospitalTimings,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+
+    return { ...dateRes, slots, therapy: th };
   }, [planningRef, planStartDate, hospitalId, snapshot, settings, therapyMap]);
+
+  // Live consecutive dates + collision-free slots for Therapist Registration Sheet
+  const regPreview = useMemo(() => {
+    if (!registerOpen || !selectedRegTherapy) return null;
+    const days = Math.max(1, Number(regDays) || 1);
+    const dateRes = computeConsecutiveWorkingDates({
+      startDateISO: regStartDate,
+      totalDays: days,
+      hospitalId,
+      gender: regGender,
+      category: selectedRegTherapy.category,
+      performedBy: 'therapist',
+      holidays: snapshot.holidays,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+    const slots = computeAvailableStartSlots({
+      dates: dateRes.dates,
+      hospitalId,
+      gender: regGender,
+      durationMinutes: selectedRegTherapy.duration_minutes,
+      hospitalTimings: snapshot.hospitalTimings,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+    return { ...dateRes, slots };
+  }, [registerOpen, selectedRegTherapy, regDays, regStartDate, hospitalId, regGender, snapshot, settings]);
 
   function showToast(type: 'ok' | 'warn', msg: string) {
     setToast({ type, msg });
@@ -211,15 +331,68 @@ export function FloorPlannerView({
   }
 
   async function handleConfirmPlanDates() {
-    if (!planningRef) return;
+    if (!planningRef || !planPreview) return;
+    const chosenSlot = planSlotTime || planPreview.slots[0]?.value || '';
+    if (planPreview.slots.length > 0 && !chosenSlot) {
+      showToast('warn', 'Select an available start time slot.');
+      return;
+    }
     setBusyId(planningRef.id);
     try {
-      const res = await planReferralSlots(planningRef.id, planStartDate, planSlotTime);
+      const res = await planReferralSlots(planningRef.id, planStartDate, chosenSlot);
       await onRefresh();
       setPlanningRef(null);
-      showToast('ok', `Blocked ${res.dates.length} consecutive working slots for ${planningRef.patient_name}.`);
+      showToast(
+        'ok',
+        `Blocked ${res.dates.length} slots (${formatSlotRangeDisplay(chosenSlot)}) for ${planningRef.patient_name}.`
+      );
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Unable to block dates');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleTherapistRegisterSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedRegTherapy || !activeRegDoctorId) {
+      setRegError('Doctor and Therapy are required.');
+      return;
+    }
+    const chosenSlot = regSlotTime || regPreview?.slots[0]?.value || '';
+    if ((regPreview?.slots.length ?? 0) === 0) {
+      setRegError('No available time slots fit inside hospital hours for these dates.');
+      return;
+    }
+    setRegError('');
+    setBusyId('register');
+    try {
+      const res = await createReferral({
+        hospital_id: hospitalId,
+        registration_no: regNo,
+        patient_name: regName,
+        age: Number(regAge) || 35,
+        gender: regGender,
+        patient_mobile: regMobile,
+        doctor_id: activeRegDoctorId,
+        therapy: selectedRegTherapy,
+        total_days: Math.max(1, Number(regDays) || 1),
+        start_date: regStartDate,
+        slot_time: chosenSlot,
+        auto_schedule: true,
+      });
+      await onRefresh();
+      setRegisterOpen(false);
+      setRegNo('');
+      setRegName('');
+      setRegMobile('');
+      setRegSlotTime('');
+      showToast(
+        res.rolledOverToNextMonth ? 'warn' : 'ok',
+        `${res.referral.patient_name} registered & scheduled (${formatSlotRangeDisplay(chosenSlot)}).`
+      );
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setBusyId(null);
     }
@@ -360,8 +533,36 @@ export function FloorPlannerView({
         </div>
       )}
 
-      {/* Top Controls: Search + Gender Filter + Segmented Tabs */}
+      {/* Primary Register & Book Slot CTA for Therapist / Admin */}
+      {!isReadOnly && (
+        <button
+          type="button"
+          onClick={() => {
+            if (!regTherapyId && therapistTherapies[0]) setRegTherapyId(therapistTherapies[0].id);
+            if (!regDoctorId && activeDoctors[0]) setRegDoctorId(activeDoctors[0].id);
+            setRegSlotTime('');
+            setRegError('');
+            setRegisterOpen(true);
+          }}
+          className="w-full h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          Register Patient &amp; Book Time Slot
+        </button>
+      )}
+
+      {/* Top Controls: Search + Gender Filter + Segmented Tabs + Hospital Hours Pill */}
       <div className="ios-card p-3.5 space-y-3">
+        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <Clock className="w-3.5 h-3.5 text-teal-700" />
+            Hospital Hours ({formatMonthLabel(getMonthKey(selectedDate))}):{' '}
+            <strong className="text-slate-800">
+              {formatTime12h(activeDateHours.openTime)} – {formatTime12h(activeDateHours.closeTime)}
+            </strong>
+          </span>
+        </div>
+
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -369,7 +570,7 @@ export function FloorPlannerView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search patient, therapy, mobile..."
+              placeholder="Search patient, Reg #, therapy..."
               className="w-full h-10 pl-9 pr-3 rounded-xl bg-slate-100/80 text-[13px] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/25"
             />
           </div>
@@ -385,20 +586,21 @@ export function FloorPlannerView({
         </div>
 
         {/* iOS Segmented Filter Bar */}
-        <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
+        <div className="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-xl text-[10.5px] font-semibold">
           {(
             [
               { id: 'today', label: 'Daily' },
               { id: 'pending_plan', label: `Plan (${pendingPlanRefs.length})` },
-              { id: 'all_active', label: 'All Log' },
-              { id: 'dropped', label: `Drops (${droppedRefs.length})` },
+              { id: 'all_active', label: 'All' },
+              { id: 'dropped', label: `Drop (${droppedRefs.length})` },
+              { id: 'peers', label: 'Peers/Quota' },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`py-1.5 rounded-lg transition-all ${
+              className={`py-1.5 rounded-lg transition-all truncate px-0.5 ${
                 filter === tab.id
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
@@ -438,11 +640,91 @@ export function FloorPlannerView({
         )}
       </div>
 
-      {/* Pending Plan Queue (shows at top in Daily if items exist, or in Plan tab) */}
+      {/* Peers & Remaining Quota View (Read-Only for Therapists) */}
+      {filter === 'peers' && (
+        <div className="space-y-4">
+          <div className="ios-card p-4 space-y-3">
+            <h3 className="text-[14px] font-bold text-slate-900 flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-teal-700" />
+              Peer Therapists Activity (Read-Only)
+            </h3>
+            {activeTherapists.length === 0 ? (
+              <p className="text-xs text-slate-500">No active therapists configured.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {activeTherapists.map((th) => {
+                  const completed = snapshot.sessions.filter(
+                    (s) =>
+                      s.hospital_id === hospitalId &&
+                      s.performed_by_user_id === th.id &&
+                      s.status === 'completed' &&
+                      s.scheduled_date.startsWith(currentMonth)
+                  );
+                  const rev = completed.reduce((sum, s) => sum + s.daily_fee_amount, 0);
+                  return (
+                    <div key={th.id} className="p-3 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {th.name} {th.id === user.id ? '(You)' : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {th.gender === 'male' ? 'Male Pool' : 'Female Pool'}
+                        </p>
+                      </div>
+                      <span className="font-bold text-teal-800 tabular-nums">
+                        {completed.length} sessions • ₹{rev.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="ios-card p-4 space-y-3">
+            <h3 className="text-[14px] font-bold text-slate-900">
+              Doctor-Wise Remaining Monthly Quota ({formatMonthLabel(currentMonth)})
+            </h3>
+            {activeDoctors.length === 0 ? (
+              <p className="text-xs text-slate-500">No doctors registered yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {activeDoctors.map((doc) => {
+                  const q = computeDoctorQuota(
+                    hospitalId,
+                    doc.id,
+                    currentMonth,
+                    settings,
+                    snapshot.users,
+                    snapshot.referrals,
+                    snapshot.therapies
+                  );
+                  return (
+                    <div key={doc.id} className="p-3 text-xs space-y-1">
+                      <p className="font-bold text-slate-900">{doc.name}</p>
+                      <p className="text-[11px] text-slate-600 tabular-nums">
+                        Remaining: M-Long <strong>{q.maleLong.remainingForDoctor}</strong>/
+                        {q.maleLong.perDoctorQuota} • M-Short{' '}
+                        <strong>{q.maleShort.remainingForDoctor}</strong>/{q.maleShort.perDoctorQuota}{' '}
+                        • F-Long <strong>{q.femaleLong.remainingForDoctor}</strong>/
+                        {q.femaleLong.perDoctorQuota} • F-Short{' '}
+                        <strong>{q.femaleShort.remainingForDoctor}</strong>/
+                        {q.femaleShort.perDoctorQuota}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Pending Plan Queue */}
       {(filter === 'pending_plan' || (filter === 'today' && pendingPlanRefs.length > 0)) && (
         <div className="space-y-2.5">
           <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Awaiting Consecutive Date Blocking ({pendingPlanRefs.length})
+            Awaiting Slot &amp; Time Blocking ({pendingPlanRefs.length})
           </p>
           {pendingPlanRefs.map((ref) => {
             const th = therapyMap.get(ref.therapy_id);
@@ -451,10 +733,15 @@ export function FloorPlannerView({
               <div key={ref.id} className="ios-card p-4 border-l-4 border-l-amber-500 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-[15px] font-bold text-slate-900 truncate">
                         {ref.patient_name}
                       </h4>
+                      {ref.registration_no && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
+                          Reg #{ref.registration_no}
+                        </span>
+                      )}
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                         {ref.age}
                         {ref.gender === 'male' ? 'M' : 'F'}
@@ -478,11 +765,12 @@ export function FloorPlannerView({
                     onClick={() => {
                       setPlanningRef(ref);
                       setPlanStartDate(today);
+                      setPlanSlotTime('');
                     }}
                     className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                   >
                     <CalendarPlus className="w-4 h-4" />
-                    Block {ref.total_days} Consecutive Working Dates
+                    Block {ref.total_days} Dates &amp; Pick Time Slot
                   </button>
                 )}
               </div>
@@ -524,6 +812,7 @@ export function FloorPlannerView({
                       onClick={() => {
                         setPlanningRef(ref);
                         setPlanStartDate(today);
+                        setPlanSlotTime('');
                       }}
                       className="w-full h-10 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                     >
@@ -537,7 +826,7 @@ export function FloorPlannerView({
         </div>
       )}
 
-      {/* Stacked Mobile Patient Session Cards (Zero Horizontal Scroll Tables) */}
+      {/* Stacked Mobile Patient Session Cards */}
       {(filter === 'today' || filter === 'all_active') && (
         <div className="space-y-3">
           <div className="px-1 flex items-center justify-between">
@@ -562,21 +851,32 @@ export function FloorPlannerView({
             visibleSessions.map((ses) => {
               const ref = refMap.get(ses.referral_id)!;
               const th = therapyMap.get(ref.therapy_id)!;
+              const doc = userMap.get(ref.doctor_id);
               const perfUser = ses.performed_by_user_id
                 ? userMap.get(ses.performed_by_user_id)
                 : null;
               const balance = Math.max(0, ref.total_fee - ref.paid_fee);
               const isBusy = busyId === ses.id || busyId === ref.id;
 
+              // Peer protection: therapists cannot edit sessions already completed by another therapist
+              const lockedByPeer =
+                user.role === 'therapist' &&
+                Boolean(ses.performed_by_user_id) &&
+                ses.performed_by_user_id !== user.id;
+
               return (
                 <div key={ses.id} className="ios-card p-4 space-y-3">
-                  {/* Top Row: Patient + Status */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="text-[16px] font-bold text-slate-900 leading-snug">
                           {ref.patient_name}
                         </h4>
+                        {ref.registration_no && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 tabular-nums">
+                            Reg #{ref.registration_no}
+                          </span>
+                        )}
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                           {ref.age}
                           {ref.gender === 'male' ? 'M' : 'F'}
@@ -595,13 +895,14 @@ export function FloorPlannerView({
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12px] text-slate-500 tabular-nums">
                         <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
                           <Clock className="w-3.5 h-3.5 text-teal-700" />
-                          {ses.slot_time ? `${ses.slot_time} • ` : ''}
+                          {ses.slot_time ? `${formatSlotRangeDisplay(ses.slot_time)} • ` : ''}
                           {th.duration_minutes} mins
                         </span>
                         <span>
                           Day {ses.day_number}/{ref.total_days}
                         </span>
                         <span>{formatDisplayDate(ses.scheduled_date)}</span>
+                        {doc && <span>Ref: {doc.name}</span>}
                         {ref.patient_mobile && (
                           <a
                             href={`tel:${ref.patient_mobile}`}
@@ -675,8 +976,7 @@ export function FloorPlannerView({
                     </p>
                   )}
 
-                  {/* Thumb-Zone Action Buttons */}
-                  {!isReadOnly && ses.status === 'scheduled' && (
+                  {!isReadOnly && !lockedByPeer && ses.status === 'scheduled' && (
                     <div className="grid grid-cols-3 gap-2 pt-0.5">
                       <button
                         type="button"
@@ -710,7 +1010,6 @@ export function FloorPlannerView({
                     </div>
                   )}
 
-                  {/* Course Close Lock / Button when all days done but unpaid */}
                   {!isReadOnly &&
                     ref.status === 'active' &&
                     ses.day_number === ref.total_days &&
@@ -748,43 +1047,304 @@ export function FloorPlannerView({
         </div>
       )}
 
-      {/* Plan Consecutive Working Dates Sheet */}
+      {/* Therapist Direct Patient Registration + Doctor Quota + Collision-Free Slot Picker */}
+      <SheetModal
+        open={registerOpen}
+        onClose={() => setRegisterOpen(false)}
+        title="Register Patient & Book Slot"
+        subtitle="Auto-allocates duration & hides booked slots outside hospital hours"
+      >
+        <form onSubmit={handleTherapistRegisterSubmit} className="space-y-3.5">
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Reg No.
+              </label>
+              <input
+                type="text"
+                value={regNo}
+                onChange={(e) => setRegNo(e.target.value)}
+                placeholder="OPD-101"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Patient Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                placeholder="Full Name"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Age *</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                required
+                value={regAge}
+                onChange={(e) => setRegAge(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Gender *</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['male', 'female'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => {
+                      setRegGender(g);
+                      setRegSlotTime('');
+                    }}
+                    className={`h-11 rounded-xl text-xs font-bold capitalize border ${
+                      regGender === g
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile</label>
+              <input
+                type="tel"
+                maxLength={10}
+                value={regMobile}
+                onChange={(e) => setRegMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="98XXXXXXXX"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Referring Doctor Selector (from Admin-created Doctors with live Quota) */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Referred By Doctor • रेफर करने वाले डॉक्टर *
+            </label>
+            <select
+              required
+              value={activeRegDoctorId}
+              onChange={(e) => setRegDoctorId(e.target.value)}
+              className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800"
+            >
+              {activeDoctors.length === 0 ? (
+                <option value="">No active doctors (Admin must add Doctors)</option>
+              ) : (
+                activeDoctors.map((doc) => {
+                  const dq = computeDoctorQuota(
+                    hospitalId,
+                    doc.id,
+                    getMonthKey(regStartDate),
+                    settings,
+                    snapshot.users,
+                    snapshot.referrals,
+                    snapshot.therapies
+                  );
+                  const pool = selectedRegTherapy
+                    ? getRemainingPoolQuota(dq, regGender, selectedRegTherapy.category)
+                    : null;
+                  return (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.name}
+                      {pool ? ` (Quota left: ${pool.remainingForDoctor}/${pool.perDoctorQuota})` : ''}
+                    </option>
+                  );
+                })
+              )}
+            </select>
+          </div>
+
+          {/* Therapy Picker (Auto-sets Duration & Rate) */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-600">
+              Select Therapy (Auto Duration &amp; Rate) *
+            </label>
+            <input
+              type="text"
+              value={regTherapySearch}
+              onChange={(e) => setRegTherapySearch(e.target.value)}
+              placeholder="Search Abhyanga, Upanaha, Shirodhara..."
+              className="w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+            />
+            <div className="max-h-32 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+              {filteredRegTherapies.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setRegTherapyId(t.id);
+                    setRegSlotTime('');
+                  }}
+                  className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs ${
+                    selectedRegTherapy?.id === t.id ? 'bg-teal-50 font-bold text-teal-950' : ''
+                  }`}
+                >
+                  <span className="truncate">
+                    {t.sr_no}. {t.name} ({t.duration_minutes}m)
+                  </span>
+                  <span className="tabular-nums shrink-0 font-bold">₹{t.rate}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Days</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={regDays}
+                onChange={(e) => {
+                  setRegDays(e.target.value);
+                  setRegSlotTime('');
+                }}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Start Date</label>
+              <input
+                type="date"
+                value={regStartDate}
+                onChange={(e) => {
+                  setRegStartDate(e.target.value);
+                  setRegSlotTime('');
+                }}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Available Non-Overlapping Start Times (Already-booked hidden) */}
+          {selectedRegTherapy && regPreview && (
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-800">
+                  Available Time Slots ({selectedRegTherapy.duration_minutes} mins auto-assigned)
+                </span>
+              </div>
+              {regPreview.slots.length === 0 ? (
+                <p className="text-xs text-rose-700 font-semibold">
+                  No free slots within hospital hours for these dates.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {regPreview.slots.map((slot) => {
+                    const active = (regSlotTime || regPreview.slots[0]?.value) === slot.value;
+                    return (
+                      <button
+                        key={slot.value}
+                        type="button"
+                        onClick={() => setRegSlotTime(slot.value)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold tabular-nums border ${
+                          active
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {regError && (
+            <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              {regError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busyId === 'register' || !activeRegDoctorId || (regPreview?.slots.length ?? 0) === 0}
+            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
+          >
+            {busyId === 'register' ? 'Booking...' : 'Register & Lock Time Slots'}
+          </button>
+        </form>
+      </SheetModal>
+
+      {/* Plan Consecutive Working Dates + Collision-Free Time Slot Sheet */}
       <SheetModal
         open={Boolean(planningRef)}
         onClose={() => setPlanningRef(null)}
-        title="Plan Consecutive Working Dates"
+        title="Plan Dates & Time Slot"
         subtitle={
           planningRef
-            ? `${planningRef.patient_name} • ${therapyMap.get(planningRef.therapy_id)?.name}`
+            ? `${planningRef.patient_name} • ${therapyMap.get(planningRef.therapy_id)?.name} (${therapyMap.get(planningRef.therapy_id)?.duration_minutes}m)`
             : ''
         }
       >
         {planningRef && planPreview && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Start Date • प्रारंभ तिथि
-                </label>
-                <input
-                  type="date"
-                  value={planStartDate}
-                  onChange={(e) => setPlanStartDate(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Slot Time • समय
-                </label>
-                <input
-                  type="text"
-                  value={planSlotTime}
-                  onChange={(e) => setPlanSlotTime(e.target.value)}
-                  placeholder="09:30 AM"
-                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Start Date • प्रारंभ तिथि
+              </label>
+              <input
+                type="date"
+                value={planStartDate}
+                onChange={(e) => {
+                  setPlanStartDate(e.target.value);
+                  setPlanSlotTime('');
+                }}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold tabular-nums"
+              />
+            </div>
+
+            {/* Available Non-Overlapping Time Slots */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2">
+              <p className="text-xs font-bold text-slate-800">
+                Select Start Time (Auto End-Time: +{planPreview.therapy.duration_minutes} mins)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Already-booked slots &amp; out-of-hours times are automatically hidden.
+              </p>
+              {planPreview.slots.length === 0 ? (
+                <p className="text-xs font-semibold text-rose-700">
+                  All time slots are booked or outside hospital hours for these dates.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                  {planPreview.slots.map((slot) => {
+                    const active = (planSlotTime || planPreview.slots[0]?.value) === slot.value;
+                    return (
+                      <button
+                        key={slot.value}
+                        type="button"
+                        onClick={() => setPlanSlotTime(slot.value)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold tabular-nums border ${
+                          active
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-800 border-slate-200'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2">
@@ -816,9 +1376,13 @@ export function FloorPlannerView({
 
             <button
               type="button"
-              disabled={busyId === planningRef.id || planPreview.dates.length === 0}
+              disabled={
+                busyId === planningRef.id ||
+                planPreview.dates.length === 0 ||
+                planPreview.slots.length === 0
+              }
               onClick={handleConfirmPlanDates}
-              className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm"
+              className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
             >
               Confirm &amp; Lock {planPreview.dates.length} Slots
             </button>

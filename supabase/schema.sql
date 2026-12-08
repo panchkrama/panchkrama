@@ -76,6 +76,7 @@ CREATE INDEX IF NOT EXISTS idx_therapies_hospital_cat ON therapies_master(hospit
 CREATE TABLE IF NOT EXISTS patient_referrals (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  registration_no TEXT DEFAULT '',
   patient_name TEXT NOT NULL,
   age INTEGER NOT NULL CHECK (age >= 0 AND age <= 125),
   gender TEXT NOT NULL CHECK (gender IN ('male', 'female')),
@@ -114,9 +115,21 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 10. MONTH-WISE HOSPITAL OPERATING HOURS (Admin Controlled)
+CREATE TABLE IF NOT EXISTS hospital_timings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  month_key TEXT NOT NULL, -- YYYY-MM
+  open_time TEXT NOT NULL DEFAULT '09:00', -- HH:mm (24h)
+  close_time TEXT NOT NULL DEFAULT '15:00', -- HH:mm (24h)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (hospital_id, month_key)
+);
+
 -- Idempotent column upgrades for live migrations
 ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS slot_time TEXT DEFAULT '';
 ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS created_by_mobile TEXT;
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS registration_no TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
@@ -183,6 +196,7 @@ ALTER TABLE patient_referrals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE therapy_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE hospital_timings ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "App access hospitals" ON hospitals;
 CREATE POLICY "App access hospitals" ON hospitals FOR ALL USING (true) WITH CHECK (true);
@@ -210,3 +224,6 @@ CREATE POLICY "App access audit_logs" ON audit_logs FOR ALL USING (true) WITH CH
 
 DROP POLICY IF EXISTS "App access gallery_photos" ON gallery_photos;
 CREATE POLICY "App access gallery_photos" ON gallery_photos FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access hospital_timings" ON hospital_timings;
+CREATE POLICY "App access hospital_timings" ON hospital_timings FOR ALL USING (true) WITH CHECK (true);

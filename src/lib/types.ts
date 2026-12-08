@@ -62,6 +62,7 @@ export interface TherapyMaster {
 export interface PatientReferral {
   id: string;
   hospital_id: string;
+  registration_no?: string;
   patient_name: string;
   age: number;
   gender: Gender;
@@ -154,6 +155,14 @@ export interface GalleryPhoto {
   created_at: string;
 }
 
+export interface HospitalTiming {
+  id: string;
+  hospital_id: string;
+  month_key: string; // YYYY-MM
+  open_time: string; // HH:mm
+  close_time: string; // HH:mm
+}
+
 export interface PanchkramDataSnapshot {
   hospitals: Hospital[];
   users: User[];
@@ -164,4 +173,5 @@ export interface PanchkramDataSnapshot {
   sessions: TherapySession[];
   auditLogs: AuditLog[];
   galleryPhotos: GalleryPhoto[];
+  hospitalTimings: HospitalTiming[];
 }
