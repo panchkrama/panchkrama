@@ -1,0 +1,828 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  IndianRupee,
+  Plus,
+  Search,
+  Sparkles,
+  Stethoscope,
+  Users,
+} from 'lucide-react';
+import {
+  computeDoctorQuota,
+  findEarliestAvailableDateInMonth,
+  formatDisplayDate,
+  formatMonthLabel,
+  getMonthKey,
+  getNextMonthKey,
+  getRemainingPoolQuota,
+  getTodayISO,
+} from '@/lib/engine';
+import { createReferral, markSessionCompleted } from '@/lib/store';
+import {
+  Gender,
+  PanchkramDataSnapshot,
+  PaymentMode,
+  TherapyMaster,
+  User,
+} from '@/lib/types';
+import { SheetModal } from './ui/SheetModal';
+
+interface DoctorPortalViewProps {
+  user: User;
+  snapshot: PanchkramDataSnapshot;
+  hospitalId: string;
+  onRefresh: () => Promise<void>;
+}
+
+export function DoctorPortalView({
+  user,
+  snapshot,
+  hospitalId,
+  onRefresh,
+}: DoctorPortalViewProps) {
+  const today = getTodayISO();
+  const currentMonth = getMonthKey(today);
+  const nextMonth = getNextMonthKey(currentMonth);
+
+  const [subTab, setSubTab] = useState<'my_cases' | 'doctor_procs' | 'fellow_docs'>('my_cases');
+  const [showReferSheet, setShowReferSheet] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'warn'; msg: string } | null>(null);
+
+  // Referral Form State
+  const [patientName, setPatientName] = useState('');
+  const [age, setAge] = useState('42');
+  const [gender, setGender] = useState<Gender>('male');
+  const [patientMobile, setPatientMobile] = useState('');
+  const [therapySearch, setTherapySearch] = useState('');
+  const [selectedTherapyId, setSelectedTherapyId] = useState('');
+  const [totalDays, setTotalDays] = useState('7');
+  const [startDate, setStartDate] = useState(today);
+  const [autoSchedule, setAutoSchedule] = useState(true);
+  const [notes, setNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  // Complete Doctor Procedure Sheet
+  const [completingProcSessionId, setCompletingProcSessionId] = useState<string | null>(null);
+  const [procPayMode, setProcPayMode] = useState<PaymentMode>('cash');
+  const [procReceipt, setProcReceipt] = useState('');
+
+  // If Admin/Incharge visits Doctor Portal, allow inspecting first active doctor
+  const activeDoctors = useMemo(
+    () =>
+      snapshot.users.filter(
+        (u) => u.hospital_id === hospitalId && u.role === 'doctor' && u.is_active
+      ),
+    [snapshot.users, hospitalId]
+  );
+
+  const effectiveDoctor = useMemo(() => {
+    if (user.role === 'doctor') return user;
+    return activeDoctors[0] ?? user;
+  }, [user, activeDoctors]);
+
+  const settings = snapshot.settings.find((s) => s.hospital_id === hospitalId);
+
+  const quota = useMemo(
+    () =>
+      computeDoctorQuota(
+        hospitalId,
+        effectiveDoctor.id,
+        currentMonth,
+        settings,
+        snapshot.users,
+        snapshot.referrals,
+        snapshot.therapies
+      ),
+    [hospitalId, effectiveDoctor.id, currentMonth, settings, snapshot]
+  );
+
+  const nextMonthQuota = useMemo(
+    () =>
+      computeDoctorQuota(
+        hospitalId,
+        effectiveDoctor.id,
+        nextMonth,
+        settings,
+        snapshot.users,
+        snapshot.referrals,
+        snapshot.therapies
+      ),
+    [hospitalId, effectiveDoctor.id, nextMonth, settings, snapshot]
+  );
+
+  const hospitalTherapies = useMemo(
+    () =>
+      snapshot.therapies
+        .filter((t) => t.hospital_id === hospitalId && t.is_active)
+        .sort((a, b) => a.sr_no - b.sr_no),
+    [snapshot.therapies, hospitalId]
+  );
+
+  const filteredTherapies = useMemo(() => {
+    const q = therapySearch.trim().toLowerCase();
+    if (!q) return hospitalTherapies;
+    return hospitalTherapies.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.category.includes(q) ||
+        String(t.sr_no) === q
+    );
+  }, [hospitalTherapies, therapySearch]);
+
+  const selectedTherapy: TherapyMaster | undefined = useMemo(
+    () => hospitalTherapies.find((t) => t.id === selectedTherapyId) ?? hospitalTherapies[0],
+    [hospitalTherapies, selectedTherapyId]
+  );
+
+  const requestedDays = Math.max(1, Number(totalDays) || 1);
+
+  const currentPool = selectedTherapy
+    ? getRemainingPoolQuota(quota, gender, selectedTherapy.category)
+    : null;
+  const isCurrentMonthExhausted =
+    Boolean(currentPool) && currentPool!.remainingForDoctor < requestedDays;
+
+  const earliestNextMonthDate = useMemo(() => {
+    if (!selectedTherapy || selectedTherapy.performed_by === 'doctor' || !isCurrentMonthExhausted) {
+      return null;
+    }
+    return findEarliestAvailableDateInMonth({
+      monthKey: nextMonth,
+      hospitalId,
+      gender,
+      category: selectedTherapy.category as 'long' | 'short',
+      holidays: snapshot.holidays,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+  }, [
+    selectedTherapy,
+    isCurrentMonthExhausted,
+    nextMonth,
+    hospitalId,
+    gender,
+    snapshot,
+    settings,
+  ]);
+
+  const therapyMap = useMemo(
+    () => new Map(snapshot.therapies.map((t) => [t.id, t])),
+    [snapshot.therapies]
+  );
+
+  const myReferrals = useMemo(
+    () =>
+      snapshot.referrals.filter(
+        (r) => r.hospital_id === hospitalId && r.doctor_id === effectiveDoctor.id
+      ),
+    [snapshot.referrals, hospitalId, effectiveDoctor.id]
+  );
+
+  const doctorProcedureSessions = useMemo(() => {
+    const myProcRefs = new Set(
+      myReferrals
+        .filter((r) => therapyMap.get(r.therapy_id)?.performed_by === 'doctor')
+        .map((r) => r.id)
+    );
+    return snapshot.sessions.filter((s) => myProcRefs.has(s.referral_id));
+  }, [myReferrals, therapyMap, snapshot.sessions]);
+
+  function handleSelectTherapy(t: TherapyMaster) {
+    setSelectedTherapyId(t.id);
+    if (t.performed_by === 'doctor' || t.name.toLowerCase().includes('full course')) {
+      setTotalDays('1');
+    } else if (totalDays === '1') {
+      setTotalDays('7');
+    }
+  }
+
+  async function handleSubmitReferral(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedTherapy) return;
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const res = await createReferral({
+        hospital_id: hospitalId,
+        patient_name: patientName,
+        age: Number(age) || 35,
+        gender,
+        patient_mobile: patientMobile,
+        doctor_id: effectiveDoctor.id,
+        therapy: selectedTherapy,
+        total_days: requestedDays,
+        start_date: isCurrentMonthExhausted && earliestNextMonthDate ? earliestNextMonthDate : startDate,
+        auto_schedule: autoSchedule,
+        notes,
+      });
+      await onRefresh();
+      setShowReferSheet(false);
+      setPatientName('');
+      setPatientMobile('');
+      setNotes('');
+      setToast({
+        type: res.rolledOverToNextMonth ? 'warn' : 'ok',
+        msg: res.rolledOverToNextMonth
+          ? `Current month quota full — scheduled in Next Month (${formatMonthLabel(res.quotaMonthUsed)}).`
+          : `${res.referral.patient_name} planned for ${selectedTherapy.name} (${requestedDays}d).`,
+      });
+      setTimeout(() => setToast(null), 5000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to create referral');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompleteDoctorProc(e: React.FormEvent) {
+    e.preventDefault();
+    if (!completingProcSessionId) return;
+    const ses = snapshot.sessions.find((s) => s.id === completingProcSessionId);
+    await markSessionCompleted(completingProcSessionId, effectiveDoctor.id, {
+      collectFee: (ses?.daily_fee_amount ?? 0) > 0,
+      paymentMode: procPayMode,
+      receiptNo: procReceipt,
+    });
+    await onRefresh();
+    setCompletingProcSessionId(null);
+    setToast({ type: 'ok', msg: 'Doctor-performed procedure marked completed & billed.' });
+    setTimeout(() => setToast(null), 4000);
+  }
+
+  const nextPoolCheck = selectedTherapy
+    ? getRemainingPoolQuota(nextMonthQuota, gender, selectedTherapy.category)
+    : null;
+
+  return (
+    <div className="space-y-4">
+      {toast && (
+        <div
+          className={`rounded-2xl px-4 py-3 text-xs font-semibold border ${
+            toast.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-200'
+          }`}
+        >
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Primary CTA: New Patient Referral / Doctor Procedure */}
+      <button
+        type="button"
+        onClick={() => {
+          if (!selectedTherapyId && hospitalTherapies[0]) {
+            setSelectedTherapyId(hospitalTherapies[0].id);
+          }
+          setShowReferSheet(true);
+        }}
+        className="w-full h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
+      >
+        <Plus className="w-4 h-4" />
+        New Patient Therapy / Doctor Procedure
+      </button>
+
+      {/* Doctor Monthly Quota Card */}
+      <div className="ios-card p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-[14px] font-bold text-slate-900">
+              {effectiveDoctor.name} • Quota ({formatMonthLabel(currentMonth)})
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Equal split across {quota.activeDoctorsCount} active doctors •{' '}
+              {settings?.working_days_per_month ?? 24} working days
+            </p>
+          </div>
+          <span className="text-[11px] font-bold text-teal-800 bg-teal-50 px-2.5 py-1 rounded-full">
+            {quota.doctorProceduresCount} Doc Procs
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          {[
+            { title: 'Male Long', pool: quota.maleLong, tone: 'sky' },
+            { title: 'Male Short', pool: quota.maleShort, tone: 'sky' },
+            { title: 'Female Long', pool: quota.femaleLong, tone: 'pink' },
+            { title: 'Female Short', pool: quota.femaleShort, tone: 'pink' },
+          ].map((item) => {
+            const pct =
+              item.pool.perDoctorQuota > 0
+                ? Math.min(100, Math.round((item.pool.usedByDoctor / item.pool.perDoctorQuota) * 100))
+                : 100;
+            const exhausted = item.pool.remainingForDoctor <= 0;
+            return (
+              <div
+                key={item.title}
+                className={`rounded-2xl p-3 border ${
+                  exhausted
+                    ? 'bg-rose-50/70 border-rose-200'
+                    : 'bg-slate-50 border-slate-100'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                  <span>{item.title}</span>
+                  <span className="tabular-nums text-slate-400">
+                    Pool {item.pool.totalCapacity}÷{quota.activeDoctorsCount}
+                  </span>
+                </div>
+                <p className="text-[17px] font-extrabold text-slate-900 tabular-nums mt-1">
+                  {item.pool.remainingForDoctor}
+                  <span className="text-xs font-medium text-slate-500">
+                    /{item.pool.perDoctorQuota} left
+                  </span>
+                </p>
+                <div className="h-1.5 rounded-full bg-slate-200/80 mt-2 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${exhausted ? 'bg-rose-600' : 'bg-teal-600'}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Sub-Tabs: Referred Patients | Doctor Procedures | Fellow Doctors */}
+      <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-xl text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setSubTab('my_cases')}
+          className={`py-2 rounded-lg transition-all ${
+            subTab === 'my_cases' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          My Referrals ({myReferrals.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('doctor_procs')}
+          className={`py-2 rounded-lg transition-all ${
+            subTab === 'doctor_procs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          Doc Case Log ({doctorProcedureSessions.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('fellow_docs')}
+          className={`py-2 rounded-lg transition-all ${
+            subTab === 'fellow_docs' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          Fellow Doctors
+        </button>
+      </div>
+
+      {/* Tab 1: My Referred Patients Progress */}
+      {subTab === 'my_cases' && (
+        <div className="space-y-3">
+          {myReferrals.length === 0 ? (
+            <div className="ios-card p-6 text-center text-xs text-slate-500">
+              No referrals created yet. Tap the button above to refer a patient.
+            </div>
+          ) : (
+            myReferrals.map((ref) => {
+              const th = therapyMap.get(ref.therapy_id);
+              const sessions = snapshot.sessions.filter((s) => s.referral_id === ref.id);
+              const completed = sessions.filter((s) => s.status === 'completed').length;
+              const pct = Math.min(100, Math.round((completed / Math.max(1, ref.total_days)) * 100));
+              return (
+                <div key={ref.id} className="ios-card p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-[15px] font-bold text-slate-900">{ref.patient_name}</h4>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                          {ref.age}
+                          {ref.gender === 'male' ? 'M' : 'F'}
+                        </span>
+                        {ref.absent_count > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                            {ref.absent_count}/3 Absent
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[13px] font-semibold text-teal-800 mt-0.5">
+                        {th?.name} • {th?.duration_minutes}m
+                      </p>
+                      <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                        Quota Month: {formatMonthLabel(ref.quota_month)} • Fee: ₹{ref.paid_fee}/₹
+                        {ref.total_fee}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full shrink-0 ${
+                        ref.status === 'completed'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : ref.status === 'dropped_absent'
+                            ? 'bg-rose-50 text-rose-700'
+                            : ref.status === 'pending_plan'
+                              ? 'bg-amber-50 text-amber-800'
+                              : 'bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {ref.status.replace('_', ' ')}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-semibold text-slate-600 tabular-nums">
+                      <span>Daily Progress</span>
+                      <span>
+                        {completed} / {ref.total_days} sessions
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div className="h-full rounded-full bg-teal-600" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Doctor-Performed Procedures Case Log */}
+      {subTab === 'doctor_procs' && (
+        <div className="space-y-3">
+          {doctorProcedureSessions.length === 0 ? (
+            <div className="ios-card p-6 text-center text-xs text-slate-500">
+              No Doctor-Performed procedures logged yet (e.g. Agnikarma, Jaloukavacharana, Kshara Sootra, Vamana, Virechana).
+            </div>
+          ) : (
+            doctorProcedureSessions.map((ses) => {
+              const ref = snapshot.referrals.find((r) => r.id === ses.referral_id)!;
+              const th = therapyMap.get(ref.therapy_id)!;
+              return (
+                <div key={ses.id} className="ios-card p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-[15px] font-bold text-slate-900">
+                        {ref.patient_name} ({ref.age}
+                        {ref.gender === 'male' ? 'M' : 'F'})
+                      </h4>
+                      <p className="text-[13px] font-semibold text-teal-800">{th.name}</p>
+                      <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-1 tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> {th.duration_minutes} mins
+                        </span>
+                        <span>{formatDisplayDate(ses.scheduled_date)}</span>
+                        <span className="font-bold text-slate-700">₹{ses.daily_fee_amount}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
+                        ses.status === 'completed'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {ses.status === 'completed' ? 'Completed' : 'Planned'}
+                    </span>
+                  </div>
+                  {ses.status === 'scheduled' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompletingProcSessionId(ses.id);
+                        setProcPayMode('cash');
+                        setProcReceipt('');
+                      }}
+                      className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Mark Procedure Completed &amp; Collect ₹{ses.daily_fee_amount}
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Fellow Doctors Basic Patient Count Summary */}
+      {subTab === 'fellow_docs' && (
+        <div className="ios-card divide-y divide-slate-100">
+          {activeDoctors.map((doc) => {
+            const docRefs = snapshot.referrals.filter(
+              (r) => r.hospital_id === hospitalId && r.doctor_id === doc.id && r.quota_month === currentMonth
+            );
+            const activeCnt = docRefs.filter((r) => r.status === 'active' || r.status === 'pending_plan').length;
+            const doneCnt = docRefs.filter((r) => r.status === 'completed').length;
+            return (
+              <div key={doc.id} className="p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-teal-50 text-teal-800 flex items-center justify-center shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-slate-900 truncate">
+                      {doc.name} {doc.id === effectiveDoctor.id ? '(You)' : ''}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {activeCnt} active • {doneCnt} completed
+                    </p>
+                  </div>
+                </div>
+                <span className="text-sm font-extrabold text-slate-900 tabular-nums shrink-0">
+                  {docRefs.length} pts
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* New Patient Referral / Procedure Sheet */}
+      <SheetModal
+        open={showReferSheet}
+        onClose={() => setShowReferSheet(false)}
+        title="Plan Patient Therapy"
+        subtitle="Select from 95 Master AYUSH Therapies & Procedures"
+      >
+        <form onSubmit={handleSubmitReferral} className="space-y-3.5">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="col-span-2">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Patient Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={patientName}
+                onChange={(e) => setPatientName(e.target.value)}
+                placeholder="Full Name"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Age *</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                required
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Gender Pool *</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['male', 'female'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setGender(g)}
+                    className={`h-11 rounded-xl text-xs font-bold capitalize border ${
+                      gender === g
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Patient Mobile
+              </label>
+              <input
+                type="tel"
+                maxLength={10}
+                value={patientMobile}
+                onChange={(e) => setPatientMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="98XXXXXXXX"
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Searchable 95-Therapy Selector */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-600">
+              Select Therapy / Procedure ({hospitalTherapies.length} items) *
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={therapySearch}
+                onChange={(e) => setTherapySearch(e.target.value)}
+                placeholder="Search Abhyanga, Shirodhara, Agnikarma..."
+                className="w-full h-10 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+              {filteredTherapies.map((t) => {
+                const selected = selectedTherapy?.id === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleSelectTherapy(t)}
+                    className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
+                      selected ? 'bg-teal-50 text-teal-950 font-bold' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate">
+                        {t.sr_no}. {t.name}
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        {t.performed_by === 'doctor'
+                          ? 'Doctor Procedure'
+                          : t.category === 'long'
+                            ? 'Long Therapy'
+                            : 'Short Therapy'}{' '}
+                        • {t.duration_minutes} mins
+                      </p>
+                    </div>
+                    <span className="font-bold text-slate-800 tabular-nums shrink-0">
+                      ₹{t.rate}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedTherapy && (
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between font-bold text-slate-800">
+                <span>{selectedTherapy.name}</span>
+                <span className="tabular-nums">
+                  ₹{selectedTherapy.rate} × {requestedDays}d = ₹
+                  {selectedTherapy.rate * requestedDays}
+                </span>
+              </div>
+              {selectedTherapy.performed_by === 'doctor' ? (
+                <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                  <Stethoscope className="w-3.5 h-3.5" />
+                  Doctor-Performed Procedure: Logged directly in your case log (zero therapist quota used).
+                </p>
+              ) : isCurrentMonthExhausted ? (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 space-y-1">
+                  <p className="font-extrabold flex items-center gap-1 text-rose-700">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Current Month Quota Exhausted (कोटा पूर्ण)
+                  </p>
+                  <p>
+                    Remaining {gender} {selectedTherapy.category} quota this month:{' '}
+                    {currentPool?.remainingForDoctor ?? 0}. Automatically offering earliest available
+                    dates in <strong>{formatMonthLabel(nextMonth)}</strong> (
+                    {earliestNextMonthDate ? formatDisplayDate(earliestNextMonthDate) : nextMonth},{' '}
+                    {nextPoolCheck?.remainingForDoctor ?? 0} slots left).
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[11px] font-semibold text-teal-800 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Available Quota: {currentPool?.remainingForDoctor} sessions left in{' '}
+                  {formatMonthLabel(currentMonth)}.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Total Days / Sittings
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                required
+                value={totalDays}
+                onChange={(e) => setTotalDays(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Start Date
+              </label>
+              <input
+                type="date"
+                value={
+                  isCurrentMonthExhausted && earliestNextMonthDate
+                    ? earliestNextMonthDate
+                    : startDate
+                }
+                onChange={(e) => setStartDate(e.target.value)}
+                disabled={isCurrentMonthExhausted}
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          {selectedTherapy?.performed_by === 'therapist' && (
+            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  Auto-Block Consecutive Working Dates
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Skips Sundays &amp; Holidays automatically (or leave unchecked for Therapist Queue)
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoSchedule}
+                onChange={(e) => setAutoSchedule(e.target.checked)}
+                className="w-5 h-5 accent-teal-700"
+              />
+            </label>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Clinical Notes (Optional)
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Diagnosis / instructions"
+              className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+            />
+          </div>
+
+          {formError && (
+            <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              {formError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || !selectedTherapy}
+            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm"
+          >
+            {submitting ? 'Saving...' : 'Confirm Referral & Reserve Quota'}
+          </button>
+        </form>
+      </SheetModal>
+
+      {/* Complete Doctor Procedure Sheet */}
+      <SheetModal
+        open={Boolean(completingProcSessionId)}
+        onClose={() => setCompletingProcSessionId(null)}
+        title="Complete Doctor Procedure"
+      >
+        <form onSubmit={handleCompleteDoctorProc} className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            {(['cash', 'upi', 'receipt'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setProcPayMode(m)}
+                className={`h-10 rounded-xl text-xs font-bold uppercase border ${
+                  procPayMode === m
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={procReceipt}
+            onChange={(e) => setProcReceipt(e.target.value)}
+            placeholder="OPD Receipt / Ref No."
+            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+          />
+          <button
+            type="submit"
+            className="w-full h-12 rounded-xl bg-emerald-600 text-white font-bold text-sm flex items-center justify-center gap-1.5"
+          >
+            <IndianRupee className="w-4 h-4" />
+            Mark Procedure Completed
+          </button>
+        </form>
+      </SheetModal>
+    </div>
+  );
+}

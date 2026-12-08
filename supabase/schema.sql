@@ -1,0 +1,207 @@
+-- ============================================================================
+-- पंचक्रम (PanchKram) - Multi-Tenant AYUSH Hospital Panchakarma & Quota System
+-- Pure Production Supabase PostgreSQL Schema + Storage Buckets (No Mock Data)
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. HOSPITALS (Multi-Tenant Root)
+CREATE TABLE IF NOT EXISTS hospitals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  logo_url TEXT,
+  created_by_mobile TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 2. USERS (Mobile + 4-Digit PIN Auth + RBAC)
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mobile TEXT NOT NULL UNIQUE,
+  pin TEXT NOT NULL CHECK (char_length(pin) = 4),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'doctor', 'therapist', 'incharge', 'district_officer')),
+  gender TEXT NOT NULL DEFAULT 'na' CHECK (gender IN ('male', 'female', 'na')),
+  photo_url TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_hospital_role ON users(hospital_id, role, is_active);
+
+-- 3. SYSTEM SETTINGS (Per-Hospital Capacity & Quota Rules)
+CREATE TABLE IF NOT EXISTS system_settings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL UNIQUE REFERENCES hospitals(id) ON DELETE CASCADE,
+  active_male_therapists INTEGER NOT NULL DEFAULT 1 CHECK (active_male_therapists >= 0),
+  active_female_therapists INTEGER NOT NULL DEFAULT 1 CHECK (active_female_therapists >= 0),
+  working_days_per_month INTEGER NOT NULL DEFAULT 24 CHECK (working_days_per_month BETWEEN 1 AND 31),
+  long_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (long_per_therapist_per_day >= 1),
+  short_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (short_per_therapist_per_day >= 1),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 4. HOLIDAYS (Gazetted Holidays per Hospital)
+CREATE TABLE IF NOT EXISTS holidays (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  holiday_date DATE NOT NULL,
+  occasion_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (hospital_id, holiday_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_holidays_hospital_date ON holidays(hospital_id, holiday_date);
+
+-- 5. MASTER THERAPIES RATE LIST (95 Official Seeded per Hospital + Custom)
+CREATE TABLE IF NOT EXISTS therapies_master (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  sr_no INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('long', 'short', 'doctor_procedure')),
+  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor')),
+  duration_minutes INTEGER NOT NULL DEFAULT 30 CHECK (duration_minutes > 0),
+  rate NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_therapies_hospital_cat ON therapies_master(hospital_id, category, is_active);
+
+-- 6. PATIENT REFERRALS
+CREATE TABLE IF NOT EXISTS patient_referrals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  patient_name TEXT NOT NULL,
+  age INTEGER NOT NULL CHECK (age >= 0 AND age <= 125),
+  gender TEXT NOT NULL CHECK (gender IN ('male', 'female')),
+  patient_mobile TEXT NOT NULL DEFAULT '',
+  doctor_id UUID NOT NULL REFERENCES users(id),
+  therapy_id UUID NOT NULL REFERENCES therapies_master(id),
+  total_days INTEGER NOT NULL DEFAULT 1 CHECK (total_days >= 1),
+  quota_month TEXT NOT NULL, -- YYYY-MM
+  total_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  paid_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  payment_cleared BOOLEAN NOT NULL DEFAULT false,
+  absent_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending_plan' CHECK (status IN ('pending_plan', 'active', 'completed', 'dropped_absent')),
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_referrals_hospital_month ON patient_referrals(hospital_id, quota_month, status);
+CREATE INDEX IF NOT EXISTS idx_referrals_doctor ON patient_referrals(doctor_id, quota_month);
+
+-- 7. THERAPY SESSIONS
+CREATE TABLE IF NOT EXISTS therapy_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  referral_id UUID NOT NULL REFERENCES patient_referrals(id) ON DELETE CASCADE,
+  day_number INTEGER NOT NULL CHECK (day_number >= 1),
+  scheduled_date DATE NOT NULL,
+  performed_by_user_id UUID REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'absent', 'cancelled')),
+  daily_fee_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  is_fee_paid BOOLEAN NOT NULL DEFAULT false,
+  payment_mode TEXT DEFAULT 'none' CHECK (payment_mode IN ('none', 'cash', 'upi', 'receipt')),
+  receipt_no TEXT DEFAULT '',
+  remarks TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
+CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
+
+-- 8. AUDIT LOGS
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  actor_user_id UUID REFERENCES users(id),
+  actor_name TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  action_summary TEXT NOT NULL,
+  reason TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 9. PANCHAKARMA PHOTO GALLERY (Public Landing Showcase)
+CREATE TABLE IF NOT EXISTS gallery_photos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID REFERENCES hospitals(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  caption TEXT DEFAULT '',
+  image_url TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 10. STORAGE BUCKETS FOR THERAPIST PHOTOS, HOSPITAL LOGOS & PANCHAKARMA GALLERY
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('therapist-photos', 'therapist-photos', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('hospital-logos', 'hospital-logos', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('panchakarma-gallery', 'panchakarma-gallery', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Public read media buckets" ON storage.objects;
+CREATE POLICY "Public read media buckets" ON storage.objects
+  FOR SELECT USING (bucket_id IN ('therapist-photos', 'hospital-logos', 'panchakarma-gallery'));
+
+DROP POLICY IF EXISTS "Allow upload media buckets" ON storage.objects;
+CREATE POLICY "Allow upload media buckets" ON storage.objects
+  FOR INSERT WITH CHECK (bucket_id IN ('therapist-photos', 'hospital-logos', 'panchakarma-gallery'));
+
+DROP POLICY IF EXISTS "Allow update media buckets" ON storage.objects;
+CREATE POLICY "Allow update media buckets" ON storage.objects
+  FOR UPDATE USING (bucket_id IN ('therapist-photos', 'hospital-logos', 'panchakarma-gallery'));
+
+DROP POLICY IF EXISTS "Allow delete media buckets" ON storage.objects;
+CREATE POLICY "Allow delete media buckets" ON storage.objects
+  FOR DELETE USING (bucket_id IN ('therapist-photos', 'hospital-logos', 'panchakarma-gallery'));
+
+-- RLS Enablement (App enforces hospital_id isolation per authenticated session)
+ALTER TABLE hospitals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE system_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE holidays ENABLE ROW LEVEL SECURITY;
+ALTER TABLE therapies_master ENABLE ROW LEVEL SECURITY;
+ALTER TABLE patient_referrals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE therapy_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "App access hospitals" ON hospitals;
+CREATE POLICY "App access hospitals" ON hospitals FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access users" ON users;
+CREATE POLICY "App access users" ON users FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access settings" ON system_settings;
+CREATE POLICY "App access settings" ON system_settings FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access holidays" ON holidays;
+CREATE POLICY "App access holidays" ON holidays FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access therapies" ON therapies_master;
+CREATE POLICY "App access therapies" ON therapies_master FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access referrals" ON patient_referrals;
+CREATE POLICY "App access referrals" ON patient_referrals FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access sessions" ON therapy_sessions;
+CREATE POLICY "App access sessions" ON therapy_sessions FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access audit_logs" ON audit_logs;
+CREATE POLICY "App access audit_logs" ON audit_logs FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access gallery_photos" ON gallery_photos;
+CREATE POLICY "App access gallery_photos" ON gallery_photos FOR ALL USING (true) WITH CHECK (true);

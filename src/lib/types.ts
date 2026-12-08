@@ -1,0 +1,166 @@
+export type UserRole = 'admin' | 'doctor' | 'therapist' | 'incharge' | 'district_officer';
+export type Gender = 'male' | 'female';
+export type StaffGender = 'male' | 'female' | 'na';
+export type TherapyCategory = 'long' | 'short' | 'doctor_procedure';
+export type PerformedBy = 'therapist' | 'doctor';
+export type ReferralStatus = 'pending_plan' | 'active' | 'completed' | 'dropped_absent';
+export type SessionStatus = 'scheduled' | 'completed' | 'absent' | 'cancelled';
+export type PaymentMode = 'none' | 'cash' | 'upi' | 'receipt';
+
+export interface Hospital {
+  id: string;
+  name: string;
+  district: string;
+  address: string;
+  logo_url?: string | null;
+  created_by_mobile?: string | null;
+  created_at: string;
+}
+
+export interface User {
+  id: string;
+  hospital_id: string;
+  name: string;
+  mobile: string;
+  pin: string;
+  role: UserRole;
+  gender: StaffGender;
+  photo_url?: string | null;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface SystemSettings {
+  id: string;
+  hospital_id: string;
+  active_male_therapists: number;
+  active_female_therapists: number;
+  working_days_per_month: number;
+  long_per_therapist_per_day: number;
+  short_per_therapist_per_day: number;
+}
+
+export interface Holiday {
+  id: string;
+  hospital_id: string;
+  holiday_date: string; // YYYY-MM-DD
+  occasion_name: string;
+}
+
+export interface TherapyMaster {
+  id: string;
+  hospital_id: string;
+  sr_no: number;
+  name: string;
+  category: TherapyCategory;
+  performed_by: PerformedBy;
+  duration_minutes: number;
+  rate: number;
+  is_active: boolean;
+}
+
+export interface PatientReferral {
+  id: string;
+  hospital_id: string;
+  patient_name: string;
+  age: number;
+  gender: Gender;
+  patient_mobile: string;
+  doctor_id: string;
+  therapy_id: string;
+  total_days: number;
+  quota_month: string; // YYYY-MM
+  total_fee: number;
+  paid_fee: number;
+  payment_cleared: boolean;
+  absent_count: number;
+  status: ReferralStatus;
+  notes?: string;
+  created_at: string;
+}
+
+export interface TherapySession {
+  id: string;
+  hospital_id: string;
+  referral_id: string;
+  day_number: number;
+  scheduled_date: string; // YYYY-MM-DD
+  performed_by_user_id?: string | null;
+  status: SessionStatus;
+  daily_fee_amount: number;
+  is_fee_paid: boolean;
+  payment_mode: PaymentMode;
+  receipt_no?: string;
+  remarks?: string;
+  updated_at?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  hospital_id: string;
+  actor_user_id?: string | null;
+  actor_name: string;
+  entity_type: string;
+  entity_id: string;
+  action_summary: string;
+  reason?: string;
+  created_at: string;
+}
+
+export interface PoolQuota {
+  totalCapacity: number;
+  perDoctorQuota: number;
+  usedByDoctor: number;
+  remainingForDoctor: number;
+  totalUsedHospital: number;
+}
+
+export interface DoctorQuotaSummary {
+  doctorId: string;
+  doctorName: string;
+  monthKey: string;
+  activeDoctorsCount: number;
+  maleLong: PoolQuota;
+  maleShort: PoolQuota;
+  femaleLong: PoolQuota;
+  femaleShort: PoolQuota;
+  doctorProceduresCount: number;
+  totalReferredPatients: number;
+}
+
+export interface EmployeeOfMonthStats {
+  therapist: User;
+  hospitalName: string;
+  totalRevenue: number;
+  completedSessions: number;
+  monthKey: string;
+  isFallbackPreviousMonth: boolean;
+}
+
+export interface TopTherapyStat {
+  therapy: TherapyMaster;
+  sessionCount: number;
+  revenue: number;
+  sharePercent: number;
+}
+
+export interface GalleryPhoto {
+  id: string;
+  hospital_id?: string | null;
+  title: string;
+  caption?: string;
+  image_url: string;
+  created_at: string;
+}
+
+export interface PanchkramDataSnapshot {
+  hospitals: Hospital[];
+  users: User[];
+  settings: SystemSettings[];
+  holidays: Holiday[];
+  therapies: TherapyMaster[];
+  referrals: PatientReferral[];
+  sessions: TherapySession[];
+  auditLogs: AuditLog[];
+  galleryPhotos: GalleryPhoto[];
+}

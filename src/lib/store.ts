@@ -1,0 +1,934 @@
+import {
+  addDaysISO,
+  computeConsecutiveWorkingDates,
+  computeDoctorQuota,
+  findEarliestAvailableDateInMonth,
+  getMonthKey,
+  getNextMonthKey,
+  getRemainingPoolQuota,
+  getTodayISO,
+  isHolidayOrSunday,
+} from './engine';
+import { MASTER_THERAPIES_SEED } from './master-therapies-seed';
+import { getSupabaseClient, isSupabaseConfigured } from './supabase/client';
+import {
+  AuditLog,
+  GalleryPhoto,
+  Gender,
+  Holiday,
+  Hospital,
+  PanchkramDataSnapshot,
+  PatientReferral,
+  PaymentMode,
+  SystemSettings,
+  TherapyMaster,
+  TherapySession,
+  User,
+  UserRole,
+} from './types';
+
+const SESSION_KEY = 'panchkram_active_user_id_v1';
+
+function uuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function emptySnapshot(): PanchkramDataSnapshot {
+  return {
+    hospitals: [],
+    users: [],
+    settings: [],
+    holidays: [],
+    therapies: [],
+    referrals: [],
+    sessions: [],
+    auditLogs: [],
+    galleryPhotos: [],
+  };
+}
+
+export async function loadPublicLandingData(): Promise<{
+  hospitals: Hospital[];
+  galleryPhotos: GalleryPhoto[];
+}> {
+  if (!isSupabaseConfigured()) {
+    return { hospitals: [], galleryPhotos: [] };
+  }
+  const client = getSupabaseClient();
+  const [hRes, gRes] = await Promise.all([
+    client.from('hospitals').select('*').order('created_at', { ascending: true }),
+    client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
+  ]);
+  if (hRes.error) throw new Error(hRes.error.message);
+  return {
+    hospitals: (hRes.data ?? []) as Hospital[],
+    galleryPhotos: (gRes.data ?? []) as GalleryPhoto[],
+  };
+}
+
+export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
+  if (!isSupabaseConfigured()) {
+    return emptySnapshot();
+  }
+  const client = getSupabaseClient();
+
+  const [h, u, st, hol, th, ref, ses, aud, gal] = await Promise.all([
+    client.from('hospitals').select('*').order('created_at', { ascending: true }),
+    client.from('users').select('*').order('created_at', { ascending: true }),
+    client.from('system_settings').select('*'),
+    client.from('holidays').select('*').order('holiday_date', { ascending: true }),
+    client.from('therapies_master').select('*').order('sr_no', { ascending: true }),
+    client.from('patient_referrals').select('*').order('created_at', { ascending: false }),
+    client.from('therapy_sessions').select('*').order('scheduled_date', { ascending: true }),
+    client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+    client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
+  ]);
+
+  if (h.error) throw new Error(h.error.message);
+  if (u.error) throw new Error(u.error.message);
+  if (st.error) throw new Error(st.error.message);
+  if (hol.error) throw new Error(hol.error.message);
+  if (th.error) throw new Error(th.error.message);
+  if (ref.error) throw new Error(ref.error.message);
+  if (ses.error) throw new Error(ses.error.message);
+
+  return {
+    hospitals: (h.data ?? []) as Hospital[],
+    users: (u.data ?? []) as User[],
+    settings: (st.data ?? []) as SystemSettings[],
+    holidays: (hol.data ?? []) as Holiday[],
+    therapies: (th.data ?? []) as TherapyMaster[],
+    referrals: (ref.data ?? []) as PatientReferral[],
+    sessions: (ses.data ?? []) as TherapySession[],
+    auditLogs: (aud.data ?? []) as AuditLog[],
+    galleryPhotos: (gal.data ?? []) as GalleryPhoto[],
+  };
+}
+
+export function getStoredSessionUserId(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(SESSION_KEY);
+}
+
+export function setStoredSessionUserId(userId: string | null) {
+  if (typeof window === 'undefined') return;
+  if (userId) localStorage.setItem(SESSION_KEY, userId);
+  else localStorage.removeItem(SESSION_KEY);
+}
+
+export async function loginWithMobileAndPin(
+  mobile: string,
+  pin: string,
+  loginType: 'admin' | 'staff'
+): Promise<{ user: User | null; error?: string }> {
+  const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10 || !/^\d{4}$/.test(pin)) {
+    return { user: null, error: 'Enter a valid 10-digit Mobile Number and 4-Digit PIN' };
+  }
+
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('users')
+    .select('*')
+    .eq('mobile', cleanMobile)
+    .eq('pin', pin)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (error) return { user: null, error: error.message };
+  if (!data) return { user: null, error: 'Invalid Mobile Number or 4-Digit PIN' };
+
+  const found = data as User;
+  if (loginType === 'admin' && found.role !== 'admin') {
+    return {
+      user: null,
+      error: 'This account is a Staff/User account. Switch to User Login.',
+    };
+  }
+  if (loginType === 'staff' && found.role === 'admin') {
+    return {
+      user: null,
+      error: 'This is a Hospital Admin account. Switch to Admin Login.',
+    };
+  }
+  return { user: found };
+}
+
+export async function createHospitalAndAdmin(input: {
+  hospitalName: string;
+  district: string;
+  address: string;
+  logoUrl?: string | null;
+  adminName: string;
+  mobile: string;
+  pin: string;
+}): Promise<{ user: User; hospital: Hospital }> {
+  const cleanMobile = input.mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10) throw new Error('Enter a valid 10-digit mobile number');
+  if (!/^\d{4}$/.test(input.pin)) throw new Error('PIN must be exactly 4 digits');
+
+  const client = getSupabaseClient();
+
+  const { data: existingUser } = await client
+    .from('users')
+    .select('id')
+    .eq('mobile', cleanMobile)
+    .maybeSingle();
+  if (existingUser) {
+    throw new Error('This mobile number is already registered. Please sign in.');
+  }
+
+  const hospitalId = uuid();
+  const adminId = uuid();
+
+  const hospital: Hospital = {
+    id: hospitalId,
+    name: input.hospitalName.trim(),
+    district: input.district.trim(),
+    address: input.address.trim(),
+    logo_url: input.logoUrl ?? null,
+    created_by_mobile: cleanMobile,
+    created_at: new Date().toISOString(),
+  };
+
+  const settings: SystemSettings = {
+    id: uuid(),
+    hospital_id: hospitalId,
+    active_male_therapists: 1,
+    active_female_therapists: 1,
+    working_days_per_month: 24,
+    long_per_therapist_per_day: 5,
+    short_per_therapist_per_day: 5,
+  };
+
+  const adminUser: User = {
+    id: adminId,
+    hospital_id: hospitalId,
+    name: input.adminName.trim(),
+    mobile: cleanMobile,
+    pin: input.pin,
+    role: 'admin',
+    gender: 'na',
+    is_active: true,
+    created_at: new Date().toISOString(),
+  };
+
+  const seededTherapies: TherapyMaster[] = MASTER_THERAPIES_SEED.map((t) => ({
+    id: uuid(),
+    hospital_id: hospitalId,
+    ...t,
+    is_active: true,
+  }));
+
+  const { error: hErr } = await client.from('hospitals').insert(hospital);
+  if (hErr) throw new Error(hErr.message);
+
+  const { error: sErr } = await client.from('system_settings').insert(settings);
+  if (sErr) throw new Error(sErr.message);
+
+  const { error: uErr } = await client.from('users').insert(adminUser);
+  if (uErr) throw new Error(uErr.message);
+
+  const { error: tErr } = await client.from('therapies_master').insert(seededTherapies);
+  if (tErr) throw new Error(tErr.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: hospitalId,
+    actor_user_id: adminId,
+    actor_name: adminUser.name,
+    entity_type: 'hospital',
+    entity_id: hospitalId,
+    action_summary: `Created ${hospital.name} (${hospital.district}) with Admin account and 95 official therapies`,
+    reason: 'New Hospital Onboarding',
+  });
+
+  return { user: adminUser, hospital };
+}
+
+export async function createHospitalByAdmin(input: {
+  hospitalName: string;
+  district: string;
+  address: string;
+  logoUrl?: string | null;
+  actor: User;
+}): Promise<Hospital> {
+  const client = getSupabaseClient();
+  const hospitalId = uuid();
+
+  const hospital: Hospital = {
+    id: hospitalId,
+    name: input.hospitalName.trim(),
+    district: input.district.trim(),
+    address: input.address.trim(),
+    logo_url: input.logoUrl ?? null,
+    created_by_mobile: input.actor.mobile,
+    created_at: new Date().toISOString(),
+  };
+
+  const settings: SystemSettings = {
+    id: uuid(),
+    hospital_id: hospitalId,
+    active_male_therapists: 1,
+    active_female_therapists: 1,
+    working_days_per_month: 24,
+    long_per_therapist_per_day: 5,
+    short_per_therapist_per_day: 5,
+  };
+
+  const seededTherapies: TherapyMaster[] = MASTER_THERAPIES_SEED.map((t) => ({
+    id: uuid(),
+    hospital_id: hospitalId,
+    ...t,
+    is_active: true,
+  }));
+
+  const { error: hErr } = await client.from('hospitals').insert(hospital);
+  if (hErr) throw new Error(hErr.message);
+
+  const { error: sErr } = await client.from('system_settings').insert(settings);
+  if (sErr) throw new Error(sErr.message);
+
+  const { error: tErr } = await client.from('therapies_master').insert(seededTherapies);
+  if (tErr) throw new Error(tErr.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: hospitalId,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'hospital',
+    entity_id: hospitalId,
+    action_summary: `Admin added hospital ${hospital.name} (${hospital.district}) with 95 official therapies`,
+    reason: 'Admin multi-hospital expansion',
+  });
+
+  return hospital;
+}
+
+export async function updateHospitalProfile(
+  hospitalId: string,
+  patch: Partial<Pick<Hospital, 'name' | 'district' | 'address' | 'logo_url'>>
+) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('hospitals').update(patch).eq('id', hospitalId);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateSystemSettings(
+  hospitalId: string,
+  patch: Partial<Omit<SystemSettings, 'id' | 'hospital_id'>>,
+  actor: User
+) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('system_settings')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('hospital_id', hospitalId);
+  if (error) throw new Error(error.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: hospitalId,
+    actor_user_id: actor.id,
+    actor_name: actor.name,
+    entity_type: 'system_settings',
+    entity_id: hospitalId,
+    action_summary: `Updated capacity settings: ${JSON.stringify(patch)}`,
+    reason: 'Admin settings update',
+  });
+}
+
+export async function saveStaffUser(input: {
+  id?: string;
+  hospital_id: string;
+  name: string;
+  mobile: string;
+  pin: string;
+  role: UserRole;
+  gender: 'male' | 'female' | 'na';
+  photo_url?: string | null;
+  is_active: boolean;
+}) {
+  const cleanMobile = input.mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10) throw new Error('Enter a valid 10-digit mobile number');
+  if (!/^\d{4}$/.test(input.pin)) throw new Error('PIN must be 4 digits');
+
+  const client = getSupabaseClient();
+  if (input.id) {
+    const { error } = await client
+      .from('users')
+      .update({
+        hospital_id: input.hospital_id,
+        name: input.name.trim(),
+        mobile: cleanMobile,
+        pin: input.pin,
+        role: input.role,
+        gender: input.gender,
+        photo_url: input.photo_url ?? null,
+        is_active: input.is_active,
+      })
+      .eq('id', input.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await client.from('users').insert({
+      id: uuid(),
+      hospital_id: input.hospital_id,
+      name: input.name.trim(),
+      mobile: cleanMobile,
+      pin: input.pin,
+      role: input.role,
+      gender: input.gender,
+      photo_url: input.photo_url ?? null,
+      is_active: input.is_active,
+    });
+    if (error) throw new Error(error.message);
+  }
+}
+
+export async function addHoliday(hospitalId: string, holidayDate: string, occasionName: string) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('holidays').insert({
+    id: uuid(),
+    hospital_id: hospitalId,
+    holiday_date: holidayDate,
+    occasion_name: occasionName.trim(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteHoliday(holidayId: string) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('holidays').delete().eq('id', holidayId);
+  if (error) throw new Error(error.message);
+}
+
+export async function addGalleryPhoto(input: {
+  hospitalId?: string;
+  title: string;
+  caption?: string;
+  imageUrl: string;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('gallery_photos').insert({
+    id: uuid(),
+    hospital_id: input.hospitalId ?? null,
+    title: input.title.trim(),
+    caption: input.caption?.trim() ?? '',
+    image_url: input.imageUrl,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteGalleryPhoto(photoId: string) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('gallery_photos').delete().eq('id', photoId);
+  if (error) throw new Error(error.message);
+}
+
+export async function upsertTherapy(therapy: Omit<TherapyMaster, 'id'> & { id?: string }) {
+  const client = getSupabaseClient();
+  if (therapy.id) {
+    const { error } = await client.from('therapies_master').update(therapy).eq('id', therapy.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await client.from('therapies_master').insert({ id: uuid(), ...therapy });
+    if (error) throw new Error(error.message);
+  }
+}
+
+export async function bulkImportTherapies(
+  hospitalId: string,
+  rows: Omit<TherapyMaster, 'id' | 'hospital_id'>[]
+) {
+  const toInsert: TherapyMaster[] = rows.map((r) => ({
+    id: uuid(),
+    hospital_id: hospitalId,
+    ...r,
+  }));
+  const client = getSupabaseClient();
+  const { error } = await client.from('therapies_master').insert(toInsert);
+  if (error) throw new Error(error.message);
+}
+
+export async function createReferral(input: {
+  hospital_id: string;
+  patient_name: string;
+  age: number;
+  gender: Gender;
+  patient_mobile: string;
+  doctor_id: string;
+  therapy: TherapyMaster;
+  total_days: number;
+  start_date?: string;
+  auto_schedule?: boolean;
+  notes?: string;
+}): Promise<{ referral: PatientReferral; quotaMonthUsed: string; rolledOverToNextMonth: boolean }> {
+  const snap = await loadSnapshot();
+  const settings = snap.settings.find((s) => s.hospital_id === input.hospital_id);
+  const currentMonth = getMonthKey(input.start_date || getTodayISO());
+  let targetMonth = currentMonth;
+  let rolledOverToNextMonth = false;
+
+  if (input.therapy.performed_by === 'therapist') {
+    const summary = computeDoctorQuota(
+      input.hospital_id,
+      input.doctor_id,
+      currentMonth,
+      settings,
+      snap.users,
+      snap.referrals,
+      snap.therapies
+    );
+    const pool = getRemainingPoolQuota(summary, input.gender, input.therapy.category);
+    if (pool && pool.remainingForDoctor < input.total_days) {
+      const nextMonth = getNextMonthKey(currentMonth);
+      const nextSummary = computeDoctorQuota(
+        input.hospital_id,
+        input.doctor_id,
+        nextMonth,
+        settings,
+        snap.users,
+        snap.referrals,
+        snap.therapies
+      );
+      const nextPool = getRemainingPoolQuota(nextSummary, input.gender, input.therapy.category);
+      if (!nextPool || nextPool.remainingForDoctor < input.total_days) {
+        throw new Error(
+          `Quota exhausted for both ${currentMonth} and ${nextMonth}. Available next month: ${nextPool?.remainingForDoctor ?? 0} sessions.`
+        );
+      }
+      targetMonth = nextMonth;
+      rolledOverToNextMonth = true;
+    }
+  }
+
+  const totalFee = Number((input.therapy.rate * input.total_days).toFixed(2));
+  const isDoctorProc = input.therapy.performed_by === 'doctor';
+  const referralId = uuid();
+
+  const referral: PatientReferral = {
+    id: referralId,
+    hospital_id: input.hospital_id,
+    patient_name: input.patient_name.trim(),
+    age: input.age,
+    gender: input.gender,
+    patient_mobile: input.patient_mobile.trim(),
+    doctor_id: input.doctor_id,
+    therapy_id: input.therapy.id,
+    total_days: input.total_days,
+    quota_month: targetMonth,
+    total_fee: totalFee,
+    paid_fee: 0,
+    payment_cleared: totalFee === 0,
+    absent_count: 0,
+    status: isDoctorProc || input.auto_schedule ? 'active' : 'pending_plan',
+    notes: input.notes?.trim() ?? '',
+    created_at: new Date().toISOString(),
+  };
+
+  const newSessions: TherapySession[] = [];
+  if (isDoctorProc) {
+    const procDate = input.start_date || getTodayISO();
+    for (let i = 1; i <= input.total_days; i++) {
+      newSessions.push({
+        id: uuid(),
+        hospital_id: input.hospital_id,
+        referral_id: referralId,
+        day_number: i,
+        scheduled_date: i === 1 ? procDate : addDaysISO(procDate, i - 1),
+        performed_by_user_id: input.doctor_id,
+        status: 'scheduled',
+        daily_fee_amount: input.therapy.rate,
+        is_fee_paid: input.therapy.rate === 0,
+        payment_mode: 'none',
+      });
+    }
+  } else if (input.auto_schedule) {
+    const startCandidate = rolledOverToNextMonth
+      ? findEarliestAvailableDateInMonth({
+          monthKey: targetMonth,
+          hospitalId: input.hospital_id,
+          gender: input.gender,
+          category: input.therapy.category as 'long' | 'short',
+          holidays: snap.holidays,
+          settings,
+          sessions: snap.sessions,
+          referrals: snap.referrals,
+          therapies: snap.therapies,
+        })
+      : input.start_date || getTodayISO();
+
+    const { dates } = computeConsecutiveWorkingDates({
+      startDateISO: startCandidate,
+      totalDays: input.total_days,
+      hospitalId: input.hospital_id,
+      gender: input.gender,
+      category: input.therapy.category,
+      performedBy: 'therapist',
+      holidays: snap.holidays,
+      settings,
+      sessions: snap.sessions,
+      referrals: snap.referrals,
+      therapies: snap.therapies,
+    });
+
+    dates.forEach((dt, idx) => {
+      newSessions.push({
+        id: uuid(),
+        hospital_id: input.hospital_id,
+        referral_id: referralId,
+        day_number: idx + 1,
+        scheduled_date: dt,
+        performed_by_user_id: null,
+        status: 'scheduled',
+        daily_fee_amount: input.therapy.rate,
+        is_fee_paid: input.therapy.rate === 0,
+        payment_mode: 'none',
+      });
+    });
+  }
+
+  const client = getSupabaseClient();
+  const { error: rErr } = await client.from('patient_referrals').insert(referral);
+  if (rErr) throw new Error(rErr.message);
+  if (newSessions.length > 0) {
+    const { error: sErr } = await client.from('therapy_sessions').insert(newSessions);
+    if (sErr) throw new Error(sErr.message);
+  }
+  return { referral, quotaMonthUsed: targetMonth, rolledOverToNextMonth };
+}
+
+export async function planReferralSlots(
+  referralId: string,
+  startDateISO: string
+): Promise<{ dates: string[]; skippedNotes: string[] }> {
+  const snap = await loadSnapshot();
+  const ref = snap.referrals.find((r) => r.id === referralId);
+  if (!ref) throw new Error('Referral not found');
+  const therapy = snap.therapies.find((t) => t.id === ref.therapy_id);
+  if (!therapy) throw new Error('Therapy not found');
+  const settings = snap.settings.find((s) => s.hospital_id === ref.hospital_id);
+
+  const completedCount = snap.sessions.filter(
+    (s) => s.referral_id === referralId && s.status === 'completed'
+  ).length;
+  const daysToPlan = Math.max(1, ref.total_days - completedCount);
+
+  const { dates, skippedNotes } = computeConsecutiveWorkingDates({
+    startDateISO,
+    totalDays: daysToPlan,
+    hospitalId: ref.hospital_id,
+    gender: ref.gender,
+    category: therapy.category,
+    performedBy: therapy.performed_by,
+    holidays: snap.holidays,
+    settings,
+    sessions: snap.sessions,
+    referrals: snap.referrals,
+    therapies: snap.therapies,
+  });
+
+  if (dates.length < daysToPlan) {
+    throw new Error('Not enough working slots available within the next 180 days.');
+  }
+
+  const newSessions: TherapySession[] = dates.map((dt, idx) => ({
+    id: uuid(),
+    hospital_id: ref.hospital_id,
+    referral_id: ref.id,
+    day_number: completedCount + idx + 1,
+    scheduled_date: dt,
+    performed_by_user_id: null,
+    status: 'scheduled',
+    daily_fee_amount: therapy.rate,
+    is_fee_paid: therapy.rate === 0,
+    payment_mode: 'none',
+  }));
+
+  const client = getSupabaseClient();
+  const { error: sErr } = await client.from('therapy_sessions').insert(newSessions);
+  if (sErr) throw new Error(sErr.message);
+
+  const { error: rErr } = await client
+    .from('patient_referrals')
+    .update({
+      status: 'active',
+      absent_count: ref.status === 'dropped_absent' ? 0 : ref.absent_count,
+    })
+    .eq('id', ref.id);
+  if (rErr) throw new Error(rErr.message);
+
+  return { dates, skippedNotes };
+}
+
+export async function markSessionCompleted(
+  sessionId: string,
+  performedByUserId: string,
+  payment?: { collectFee: boolean; paymentMode: PaymentMode; receiptNo?: string }
+) {
+  const snap = await loadSnapshot();
+  const ses = snap.sessions.find((s) => s.id === sessionId);
+  if (!ses) throw new Error('Session not found');
+  const ref = snap.referrals.find((r) => r.id === ses.referral_id);
+  if (!ref) throw new Error('Referral not found');
+
+  const markPaid = Boolean(payment?.collectFee && !ses.is_fee_paid && ses.daily_fee_amount > 0);
+  const nextPaidFee = markPaid
+    ? Math.min(ref.total_fee, Number((ref.paid_fee + ses.daily_fee_amount).toFixed(2)))
+    : ref.paid_fee;
+  const paymentCleared = nextPaidFee >= ref.total_fee;
+
+  const remainingScheduled = snap.sessions.filter(
+    (s) => s.referral_id === ref.id && s.id !== sessionId && s.status === 'scheduled'
+  );
+  const completedCountAfter =
+    snap.sessions.filter((s) => s.referral_id === ref.id && s.status === 'completed').length + 1;
+  const nextStatus =
+    remainingScheduled.length === 0 && completedCountAfter >= ref.total_days && paymentCleared
+      ? 'completed'
+      : ref.status === 'pending_plan'
+        ? 'active'
+        : ref.status;
+
+  const client = getSupabaseClient();
+  const { error: sErr } = await client
+    .from('therapy_sessions')
+    .update({
+      status: 'completed',
+      performed_by_user_id: performedByUserId,
+      is_fee_paid: markPaid ? true : ses.is_fee_paid,
+      payment_mode: markPaid ? payment!.paymentMode : ses.payment_mode,
+      receipt_no: markPaid ? payment?.receiptNo ?? '' : ses.receipt_no,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', sessionId);
+  if (sErr) throw new Error(sErr.message);
+
+  const { error: rErr } = await client
+    .from('patient_referrals')
+    .update({
+      paid_fee: nextPaidFee,
+      payment_cleared: paymentCleared,
+      status: nextStatus,
+    })
+    .eq('id', ref.id);
+  if (rErr) throw new Error(rErr.message);
+}
+
+export async function markSessionAbsent(
+  sessionId: string,
+  actorUserId: string
+): Promise<{ newAbsentCount: number; dropped: boolean; rescheduledTo?: string }> {
+  const snap = await loadSnapshot();
+  const ses = snap.sessions.find((s) => s.id === sessionId);
+  if (!ses) throw new Error('Session not found');
+  const ref = snap.referrals.find((r) => r.id === ses.referral_id);
+  if (!ref) throw new Error('Referral not found');
+  const therapy = snap.therapies.find((t) => t.id === ref.therapy_id);
+  if (!therapy) throw new Error('Therapy not found');
+  const settings = snap.settings.find((s) => s.hospital_id === ref.hospital_id);
+
+  const newAbsentCount = ref.absent_count + 1;
+  const dropped = newAbsentCount >= 3;
+
+  let rescheduledSession: TherapySession | null = null;
+  let rescheduledTo: string | undefined;
+
+  if (!dropped) {
+    const refSessions = snap.sessions.filter(
+      (s) => s.referral_id === ref.id && s.status !== 'cancelled'
+    );
+    const maxDate = refSessions.reduce(
+      (max, s) => (s.scheduled_date > max ? s.scheduled_date : max),
+      ses.scheduled_date
+    );
+    const nextStart = addDaysISO(maxDate, 1);
+    const { dates } = computeConsecutiveWorkingDates({
+      startDateISO: nextStart,
+      totalDays: 1,
+      hospitalId: ref.hospital_id,
+      gender: ref.gender,
+      category: therapy.category,
+      performedBy: therapy.performed_by,
+      holidays: snap.holidays,
+      settings,
+      sessions: snap.sessions,
+      referrals: snap.referrals,
+      therapies: snap.therapies,
+    });
+    rescheduledTo = dates[0] ?? nextStart;
+    rescheduledSession = {
+      id: uuid(),
+      hospital_id: ref.hospital_id,
+      referral_id: ref.id,
+      day_number: ses.day_number,
+      scheduled_date: rescheduledTo,
+      performed_by_user_id: null,
+      status: 'scheduled',
+      daily_fee_amount: ses.daily_fee_amount,
+      is_fee_paid: ses.is_fee_paid,
+      payment_mode: ses.payment_mode,
+      remarks: `Auto-rescheduled after Absence #${newAbsentCount}`,
+    };
+  }
+
+  const client = getSupabaseClient();
+  const { error: aErr } = await client
+    .from('therapy_sessions')
+    .update({
+      status: 'absent',
+      performed_by_user_id: actorUserId,
+      remarks: `Strike ${newAbsentCount}/3`,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', sessionId);
+  if (aErr) throw new Error(aErr.message);
+
+  if (dropped) {
+    await client
+      .from('therapy_sessions')
+      .update({ status: 'cancelled', remarks: 'Auto-cancelled: 3 Absences Rule' })
+      .eq('referral_id', ref.id)
+      .eq('status', 'scheduled');
+
+    await client
+      .from('patient_referrals')
+      .update({ absent_count: newAbsentCount, status: 'dropped_absent' })
+      .eq('id', ref.id);
+  } else {
+    await client
+      .from('patient_referrals')
+      .update({ absent_count: newAbsentCount })
+      .eq('id', ref.id);
+    if (rescheduledSession) {
+      await client.from('therapy_sessions').insert(rescheduledSession);
+    }
+  }
+  return { newAbsentCount, dropped, rescheduledTo };
+}
+
+export async function recordSessionOrReferralPayment(input: {
+  referralId: string;
+  sessionId?: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  receiptNo?: string;
+}) {
+  const snap = await loadSnapshot();
+  const ref = snap.referrals.find((r) => r.id === input.referralId);
+  if (!ref) throw new Error('Referral not found');
+
+  const nextPaid = Math.min(ref.total_fee, Number((ref.paid_fee + input.amount).toFixed(2)));
+  const cleared = nextPaid >= ref.total_fee;
+
+  const client = getSupabaseClient();
+  if (input.sessionId) {
+    await client
+      .from('therapy_sessions')
+      .update({
+        is_fee_paid: true,
+        payment_mode: input.paymentMode,
+        receipt_no: input.receiptNo ?? '',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', input.sessionId);
+  }
+  await client
+    .from('patient_referrals')
+    .update({ paid_fee: nextPaid, payment_cleared: cleared })
+    .eq('id', ref.id);
+}
+
+export async function closeReferralCourse(referralId: string) {
+  const snap = await loadSnapshot();
+  const ref = snap.referrals.find((r) => r.id === referralId);
+  if (!ref) throw new Error('Referral not found');
+  const balance = Math.max(0, ref.total_fee - ref.paid_fee);
+  if (balance > 0) {
+    throw new Error(`Cannot close course: ₹${balance} pending fee balance remains.`);
+  }
+  const client = getSupabaseClient();
+  await client
+    .from('patient_referrals')
+    .update({ status: 'completed', payment_cleared: true })
+    .eq('id', referralId);
+}
+
+export async function adminEditPastSession(input: {
+  sessionId: string;
+  status: TherapySession['status'];
+  scheduled_date: string;
+  is_fee_paid: boolean;
+  payment_mode: PaymentMode;
+  receipt_no: string;
+  remarks: string;
+  actor: User;
+  reason: string;
+}) {
+  const snap = await loadSnapshot();
+  const ses = snap.sessions.find((s) => s.id === input.sessionId);
+  if (!ses) throw new Error('Session not found');
+  const ref = snap.referrals.find((r) => r.id === ses.referral_id);
+  if (!ref) throw new Error('Referral not found');
+
+  const updatedSessions = snap.sessions.map((s) =>
+    s.id === input.sessionId
+      ? {
+          ...s,
+          status: input.status,
+          scheduled_date: input.scheduled_date,
+          is_fee_paid: input.is_fee_paid,
+          payment_mode: input.payment_mode,
+          receipt_no: input.receipt_no,
+          remarks: input.remarks,
+          updated_at: new Date().toISOString(),
+        }
+      : s
+  );
+
+  const paidFromSessions = updatedSessions
+    .filter((s) => s.referral_id === ref.id && s.is_fee_paid)
+    .reduce((sum, s) => sum + s.daily_fee_amount, 0);
+  const newPaidFee = Math.min(ref.total_fee, Math.max(0, paidFromSessions));
+  const cleared = newPaidFee >= ref.total_fee;
+
+  const log: AuditLog = {
+    id: uuid(),
+    hospital_id: ref.hospital_id,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'therapy_session',
+    entity_id: ses.id,
+    action_summary: `Edited ${ref.patient_name} Day ${ses.day_number}: ${ses.status}→${input.status}, date ${ses.scheduled_date}→${input.scheduled_date}, paid=${input.is_fee_paid}`,
+    reason: input.reason || 'Admin correction',
+    created_at: new Date().toISOString(),
+  };
+
+  const client = getSupabaseClient();
+  await client
+    .from('therapy_sessions')
+    .update({
+      status: input.status,
+      scheduled_date: input.scheduled_date,
+      is_fee_paid: input.is_fee_paid,
+      payment_mode: input.payment_mode,
+      receipt_no: input.receipt_no,
+      remarks: input.remarks,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.sessionId);
+
+  await client
+    .from('patient_referrals')
+    .update({ paid_fee: newPaidFee, payment_cleared: cleared })
+    .eq('id', ref.id);
+
+  await client.from('audit_logs').insert(log);
+}
+
+export { isSupabaseConfigured, isHolidayOrSunday };
