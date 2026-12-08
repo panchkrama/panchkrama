@@ -1,5 +1,29 @@
 import { RequiredItem, TherapyMaster } from './types';
 
+export const NO_OIL_LABEL = 'None (तेल आवश्यक नहीं)';
+export const NO_ITEMS_LABEL = 'None (कोई सामग्री आवश्यक नहीं)';
+export const NONE_REQUIRED_ITEM: RequiredItem = {
+  name: NO_ITEMS_LABEL,
+  qty: 'Not Required',
+};
+
+export function isNoneOil(oil?: string | null): boolean {
+  const v = (oil ?? '').trim().toLowerCase();
+  return !v || v === NO_OIL_LABEL.toLowerCase() || v === '__none__' || v === 'none';
+}
+
+export function isNoneItemsList(items?: RequiredItem[] | null): boolean {
+  return Boolean(
+    items &&
+      items.length > 0 &&
+      items.every((i) => i.name === NO_ITEMS_LABEL || i.name === '__NONE__')
+  );
+}
+
+export function filterRealItems(items?: RequiredItem[] | null): RequiredItem[] {
+  return (items ?? []).filter((i) => i.name !== NO_ITEMS_LABEL && i.name !== '__NONE__');
+}
+
 export const AYURVEDIC_OILS: string[] = [
   'Ksheerabala Taila (क्षीरबला तैल)',
   'Brahmi Taila (ब्राह्मी तैल)',
@@ -76,7 +100,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
   // 1. Dhara / Shirodhara / Sirovasti / Sirolepa / Moordha
   if (n.includes('takradhara')) {
     return {
-      defaultOil: 'Takra / Medicated Buttermilk (तक्र)',
+      defaultOil: '',
       items: [
         { name: 'Fresh Buttermilk / Curd (ताज़ा दही/तक्र हेतु)', qty: '1 litre' },
         { name: 'Amalaki Choorna (आमलकी चूर्ण)', qty: '100 gm' },
@@ -93,7 +117,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('ksheera dhara')) {
     return {
-      defaultOil: 'Kshirapaka / Medicated Milk (क्षीरपाक)',
+      defaultOil: '',
       items: [
         { name: 'Fresh Milk (गाय का दूध)', qty: '1 litre' },
         { name: 'Cotton Roll (रूई)', qty: '100 gm' },
@@ -109,7 +133,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('kashaya dhara')) {
     return {
-      defaultOil: 'Dashamoola Kashaya (दशमूल क्वाथ)',
+      defaultOil: '',
       items: [
         { name: 'Herbal Kwath Choorna (क्वाथ चूर्ण)', qty: '250 gm' },
         { name: 'Soft Cotton Towel (तौलिया)', qty: '2 pcs' },
@@ -124,7 +148,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('shirodhara') || n.includes('sirovasti') || n.includes('sirolepa') || n.includes('thalapothichil') || n.includes('moordha') || n.includes('talam') || (n.includes('pichu') && !n.includes('yoni'))) {
     return {
-      defaultOil: n.includes('sirolepa') || n.includes('thalapothichil') ? 'Triphala Choorna (त्रिफला चूर्ण)' : 'Brahmi Taila (ब्राह्मी तैल)',
+      defaultOil: n.includes('sirolepa') || n.includes('thalapothichil') ? '' : 'Brahmi Taila (ब्राह्मी तैल)',
       items: [
         { name: 'Cotton Roll (रूई)', qty: '100 gm' },
         { name: 'Gauze Bandage (गॉज पट्टी)', qty: '2 rolls' },
@@ -180,7 +204,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('baluka') || n.includes('valuka') || n.includes('manaikkizhi')) {
     return {
-      defaultOil: 'Tila Taila (तिल तैल)',
+      defaultOil: '',
       items: [
         { name: 'River Sand / Valuka (साफ बालू/रेत)', qty: '500 gm' },
         { name: 'Markin / Muslin Cloth (सूती कपड़ा)', qty: '1 meter' },
@@ -265,8 +289,9 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
     n.includes('pindi') ||
     n.includes('bhedana')
   ) {
+    const usesGhrita = n.includes('tarpana') || n.includes('putapaka');
     return {
-      defaultOil: 'Mahatriphala Ghrita (महात्रिफला घृत)',
+      defaultOil: usesGhrita ? 'Mahatriphala Ghrita (महात्रिफला घृत)' : '',
       items: [
         ...(n.includes('tarpana') || n.includes('putapaka')
           ? [{ name: 'Urad Dal / Black Gram Flour (उड़द आटा)', qty: '100 gm' }]
@@ -302,7 +327,11 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('karnapoorana') || n.includes('gandoosha') || n.includes('kavala') || n.includes('dhoom')) {
     return {
-      defaultOil: n.includes('karnapoorana') ? 'Bilwa Taila (बिल्व तैल)' : 'Irimedadi Taila (इरिमेदादि तैल)',
+      defaultOil: n.includes('karnapoorana')
+        ? 'Bilwa Taila (बिल्व तैल)'
+        : n.includes('gandoosha') || n.includes('kavala')
+          ? 'Irimedadi Taila (इरिमेदादि तैल)'
+          : '',
       items: [
         { name: 'Cotton Roll (रूई)', qty: '50 gm' },
         { name: 'Soft Cotton Towel (तौलिया)', qty: '1 pc' },
@@ -345,7 +374,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
   // 8. Shodhana (Vamana, Virechana, Snehapana, Takrapana)
   if (n.includes('vamana') || n.includes('virechana') || n.includes('snehapana') || n.includes('takrapana')) {
     return {
-      defaultOil: n.includes('takrapana') ? 'Takra / Medicated Buttermilk (तक्र)' : 'Guggulutiktaka Ghrita (गुग्गुलुतिक्तक घृत)',
+      defaultOil: n.includes('snehapana') ? 'Guggulutiktaka Ghrita (गुग्गुलुतिक्तक घृत)' : '',
       items: [
         { name: 'Fresh Milk (गाय का दूध)', qty: '1 litre' },
         { name: 'Honey / Madhu (शुद्ध शहद)', qty: '100 gm' },
@@ -363,7 +392,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
   // 9. Abhyanga / Abhyanga Sweda / Udwartana / Lepa / Upanaha / Swedana / Avagaha
   if (n.includes('udwartana') || n.includes('lepa') || n.includes('mukhalepa') || n.includes('upanaha')) {
     return {
-      defaultOil: 'Kolakulathadi Choorna (कोलकुलत्थादि चूर्ण)',
+      defaultOil: '',
       items: [
         { name: 'Herbal Choorna / Lepa Powder (औषधीय चूर्ण)', qty: '200 gm' },
         { name: 'Markin / Muslin Cloth (सूती कपड़ा)', qty: '1 meter' },
@@ -379,7 +408,7 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
 
   if (n.includes('abhyanga') || n.includes('nadi sweda') || n.includes('avagaha') || n.includes('ksheera dhooma')) {
     return {
-      defaultOil: 'Dhanwantharam Taila (धन्वन्तर तैल)',
+      defaultOil: n.includes('abhyanga') ? 'Dhanwantharam Taila (धन्वन्तर तैल)' : '',
       items: [
         { name: 'Soft Cotton Towel (तौलिया)', qty: '2 pcs' },
         { name: 'Cotton Roll (रूई)', qty: '50 gm' },
@@ -412,14 +441,18 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
     n.includes('marma') ||
     n.includes('neurotherapy')
   ) {
+    const isDryManual =
+      n.includes('marma') || n.includes('neurotherapy') || n.includes('aanchana');
     return {
-      defaultOil: 'Jatyadi Taila (जात्यादि तैल)',
-      items: [
-        { name: 'Gauze Bandage (गॉज पट्टी)', qty: '2 rolls' },
-        { name: 'Cotton Roll (रूई)', qty: '100 gm' },
-        { name: 'Haridra / Turmeric Powder (हल्दी चूर्ण)', qty: '50 gm' },
-        { name: 'Disposable Gloves / Underpad (दस्ताने व शीट)', qty: '1 pc' },
-      ],
+      defaultOil: '',
+      items: isDryManual
+        ? []
+        : [
+            { name: 'Gauze Bandage (गॉज पट्टी)', qty: '2 rolls' },
+            { name: 'Cotton Roll (रूई)', qty: '100 gm' },
+            { name: 'Haridra / Turmeric Powder (हल्दी चूर्ण)', qty: '50 gm' },
+            { name: 'Disposable Gloves / Underpad (दस्ताने व शीट)', qty: '1 pc' },
+          ],
       summary: n.includes('cupping')
         ? 'नियंत्रित सक्शन कप लगाकर स्थानीय रक्तसंचार बढ़ाया व दर्द-सूजन कम की जाती है। (Therapeutic cupping procedure for localized pain relief.)'
         : n.includes('jalouka') || n.includes('siravyadha') || n.includes('siravedha') || n.includes('prachanna')
@@ -433,10 +466,10 @@ export function getSuggestedSamagriForTherapy(therapyName: string): TherapyBluep
   }
 
   return {
-    defaultOil: 'Dhanwantharam Taila (धन्वन्तर तैल)',
-    items: COMMON_CONSUMABLES.slice(0, 4),
+    defaultOil: '',
+    items: [],
     summary:
-      'आयुर्वेदिक चिकित्सक द्वारा निर्धारित पंचकर्म उपचार, जिसमें स्वच्छ तौलिया व निर्धारित औषधि लाना आवश्यक है। (Prescribed Panchakarma session by your AYUSH doctor.)',
+      'आयुर्वेदिक चिकित्सक द्वारा निर्धारित पंचकर्म उपचार। (Prescribed Panchakarma session by your AYUSH doctor.)',
     defaultInstructions:
       'गर्म पानी पिएं (Drink Warm Water) • थेरेपी के बाद 1 घंटा आराम करें (Rest 1 hr after therapy)',
   };
@@ -457,10 +490,16 @@ export function getTherapyBlueprint(
     Array.isArray(therapyRecord.default_required_items) &&
     therapyRecord.default_required_items.length > 0;
 
+  const rawDefaultOil = therapyRecord.default_oil?.trim() ?? '';
+  const resolvedOil =
+    rawDefaultOil.length > 0
+      ? isNoneOil(rawDefaultOil)
+        ? ''
+        : rawDefaultOil
+      : fallback.defaultOil;
+
   return {
-    defaultOil: therapyRecord.default_oil?.trim()
-      ? therapyRecord.default_oil.trim()
-      : fallback.defaultOil,
+    defaultOil: resolvedOil,
     items: hasCustomItems ? therapyRecord.default_required_items! : fallback.items,
     summary: therapyRecord.therapy_summary?.trim()
       ? therapyRecord.therapy_summary.trim()

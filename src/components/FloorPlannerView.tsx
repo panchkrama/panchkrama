@@ -30,7 +30,12 @@ import {
   getRemainingPoolQuota,
   getTodayISO,
 } from '@/lib/engine';
-import { getSuggestedSamagriForTherapy } from '@/lib/panchakarma-items';
+import {
+  filterRealItems,
+  getTherapyBlueprint,
+  isNoneItemsList,
+  isNoneOil,
+} from '@/lib/panchakarma-items';
 import {
   adminEditPastSession,
   closeReferralCourse,
@@ -1019,9 +1024,13 @@ export function FloorPlannerView({
                   {!isReadOnly && (
                     <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100">
                       <span className="text-slate-500 truncate">
-                        {ref.prescribed_oil
+                        {!isNoneOil(ref.prescribed_oil)
                           ? `Oil: ${ref.prescribed_oil}`
-                          : `${ref.required_items?.length ?? 0} items tagged`}
+                          : isNoneItemsList(ref.required_items)
+                            ? 'None Required • कोई सामग्री नहीं'
+                            : filterRealItems(ref.required_items).length > 0
+                              ? `${filterRealItems(ref.required_items).length} items tagged`
+                              : 'No oil/items tagged'}
                       </span>
                       <button
                         type="button"
@@ -1253,9 +1262,9 @@ export function FloorPlannerView({
                   onClick={() => {
                     setRegTherapyId(t.id);
                     setRegSlotTime('');
-                    const sug = getSuggestedSamagriForTherapy(t.name);
-                    setRegOil(sug.defaultOil);
-                    setRegItems(sug.items);
+                    const bp = getTherapyBlueprint(t.name, t);
+                    setRegOil(isNoneOil(bp.defaultOil) ? '' : bp.defaultOil);
+                    setRegItems(bp.items);
                   }}
                   className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs ${
                     selectedRegTherapy?.id === t.id ? 'bg-teal-50 font-bold text-teal-950' : ''

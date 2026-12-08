@@ -15,7 +15,12 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { formatDisplayDate, formatSlotRangeDisplay } from '@/lib/engine';
-import { getTherapyBlueprint } from '@/lib/panchakarma-items';
+import {
+  filterRealItems,
+  getTherapyBlueprint,
+  isNoneItemsList,
+  isNoneOil,
+} from '@/lib/panchakarma-items';
 import { markMessagesRead, sendChatMessage } from '@/lib/store';
 import { getTherapyThumbnailUrl } from '@/lib/therapy-images';
 import { PanchkramDataSnapshot, PatientSessionProfile } from '@/lib/types';
@@ -293,40 +298,52 @@ export function PatientPortalView({
                   )}
 
                   {/* Prescribed Oil & Required Items Checklist */}
-                  {(ref.prescribed_oil || (ref.required_items && ref.required_items.length > 0)) && (
-                    <div className="ios-card p-4 space-y-3">
-                      <h3 className="text-[14px] font-extrabold text-slate-900 flex items-center gap-1.5">
-                        <PackageCheck className="w-4 h-4 text-teal-700" />
-                        Items to Bring • थेरेपी के लिए साथ लाने वाला सामान
-                      </h3>
+                  {(() => {
+                    const hasOil = !isNoneOil(ref.prescribed_oil);
+                    const realItems = filterRealItems(ref.required_items);
+                    const explicitNone = isNoneItemsList(ref.required_items) && !hasOil;
+                    if (!hasOil && realItems.length === 0 && !explicitNone) return null;
+                    return (
+                      <div className="ios-card p-4 space-y-3">
+                        <h3 className="text-[14px] font-extrabold text-slate-900 flex items-center gap-1.5">
+                          <PackageCheck className="w-4 h-4 text-teal-700" />
+                          Items to Bring • थेरेपी के लिए साथ लाने वाला सामान
+                        </h3>
 
-                      {ref.prescribed_oil && (
-                        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-center gap-2 text-xs">
-                          <Droplets className="w-4 h-4 text-amber-700 shrink-0" />
-                          <div>
-                            <span className="font-semibold text-amber-900">Oil / Medicine: </span>
-                            <strong className="text-slate-900">{ref.prescribed_oil}</strong>
+                        {explicitNone && (
+                          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs text-emerald-950 font-semibold">
+                            None Required • इस थेरेपी में मरीज़ को कोई तेल या सामग्री साथ लाने की आवश्यकता नहीं है।
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {ref.required_items && ref.required_items.length > 0 && (
-                        <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
-                          {ref.required_items.map((item) => (
-                            <div
-                              key={item.name}
-                              className="px-3 py-2 flex items-center justify-between text-xs"
-                            >
-                              <span className="font-semibold text-slate-800">{item.name}</span>
-                              <span className="font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full">
-                                {item.qty}
-                              </span>
+                        {hasOil && (
+                          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 flex items-center gap-2 text-xs">
+                            <Droplets className="w-4 h-4 text-amber-700 shrink-0" />
+                            <div>
+                              <span className="font-semibold text-amber-900">Oil / Medicine: </span>
+                              <strong className="text-slate-900">{ref.prescribed_oil}</strong>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                          </div>
+                        )}
+
+                        {realItems.length > 0 && (
+                          <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                            {realItems.map((item) => (
+                              <div
+                                key={item.name}
+                                className="px-3 py-2 flex items-center justify-between text-xs"
+                              >
+                                <span className="font-semibold text-slate-800">{item.name}</span>
+                                <span className="font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full">
+                                  {item.qty}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Day-by-Day Attendance & Payment Tracker */}
                   <div className="ios-card p-4 space-y-2.5">

@@ -25,7 +25,12 @@ import {
   getRemainingPoolQuota,
   getTodayISO,
 } from '@/lib/engine';
-import { getSuggestedSamagriForTherapy } from '@/lib/panchakarma-items';
+import {
+  filterRealItems,
+  getTherapyBlueprint,
+  isNoneItemsList,
+  isNoneOil,
+} from '@/lib/panchakarma-items';
 import { createReferral, markSessionCompleted, updateReferralSamagri } from '@/lib/store';
 import {
   formatPerformedByLabel,
@@ -218,9 +223,9 @@ export function DoctorPortalView({
 
   function handleSelectTherapy(t: TherapyMaster) {
     setSelectedTherapyId(t.id);
-    const sug = getSuggestedSamagriForTherapy(t.name);
-    setPrescribedOil(sug.defaultOil);
-    setRequiredItems(sug.items);
+    const bp = getTherapyBlueprint(t.name, t);
+    setPrescribedOil(isNoneOil(bp.defaultOil) ? '' : bp.defaultOil);
+    setRequiredItems(bp.items);
     if (t.performed_by === 'doctor' || t.name.toLowerCase().includes('full course')) {
       setTotalDays('1');
     } else if (totalDays === '1') {
@@ -521,7 +526,13 @@ export function DoctorPortalView({
 
                   <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
                     <span className="text-slate-500 truncate">
-                      {ref.prescribed_oil ? `Oil: ${ref.prescribed_oil}` : 'No oil/items tagged yet'}
+                      {!isNoneOil(ref.prescribed_oil)
+                        ? `Oil: ${ref.prescribed_oil}`
+                        : isNoneItemsList(ref.required_items)
+                          ? 'None Required • कोई सामग्री नहीं'
+                          : filterRealItems(ref.required_items).length > 0
+                            ? `${filterRealItems(ref.required_items).length} items tagged`
+                            : 'No oil/items tagged'}
                     </span>
                     <button
                       type="button"
