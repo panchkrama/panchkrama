@@ -750,12 +750,14 @@ export async function saveStaffUser(input: {
   }
 }
 
-export async function updateUserPin(input: {
+async function commitUserPinUpdate(input: {
   targetUserId: string;
-  targetUserName: string;
   newPin: string;
   hospitalId: string;
-  actor: User;
+  actorUserId?: string | null;
+  actorName: string;
+  actionSummary: string;
+  reason: string;
 }) {
   const cleanPin = input.newPin.replace(/\D/g, '');
   if (!/^\d{4}$/.test(cleanPin)) {
@@ -771,15 +773,51 @@ export async function updateUserPin(input: {
 
   await client.from('audit_logs').insert({
     hospital_id: input.hospitalId,
-    actor_user_id: input.actor.id,
-    actor_name: input.actor.name,
+    actor_user_id: input.actorUserId ?? null,
+    actor_name: input.actorName,
     entity_type: 'user_pin',
     entity_id: input.targetUserId,
-    action_summary:
+    action_summary: input.actionSummary,
+    reason: input.reason,
+  });
+}
+
+export async function updateUserPin(input: {
+  targetUserId: string;
+  targetUserName: string;
+  newPin: string;
+  hospitalId: string;
+  actor: User;
+}) {
+  await commitUserPinUpdate({
+    targetUserId: input.targetUserId,
+    newPin: input.newPin,
+    hospitalId: input.hospitalId,
+    actorUserId: input.actor.id,
+    actorName: input.actor.name,
+    actionSummary:
       input.targetUserId === input.actor.id
         ? `Admin ${input.actor.name} updated their own login PIN`
-        : `Admin ${input.actor.name} updated login PIN for ${input.targetUserName}`,
+        : `Admin ${input.actor.name} updated/reset login PIN for ${input.targetUserName}`,
     reason: 'Admin PIN management',
+  });
+}
+
+export async function superAdminResetAdminPin(input: {
+  adminUserId: string;
+  adminName: string;
+  hospitalId: string;
+  newPin: string;
+  superAdminName: string;
+}) {
+  await commitUserPinUpdate({
+    targetUserId: input.adminUserId,
+    newPin: input.newPin,
+    hospitalId: input.hospitalId,
+    actorUserId: null,
+    actorName: `Super Admin (${input.superAdminName})`,
+    actionSummary: `Super Admin reset Admin login PIN for ${input.adminName}`,
+    reason: 'Super Admin PIN reset',
   });
 }
 

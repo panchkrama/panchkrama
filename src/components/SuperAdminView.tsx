@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  KeyRound,
   ListChecks,
   LogOut,
   Plus,
@@ -21,6 +22,7 @@ import { getTherapyBlueprint } from '@/lib/panchakarma-items';
 import {
   reviewHospitalRequest,
   saveGlobalTherapyAndSyncAllHospitals,
+  superAdminResetAdminPin,
 } from '@/lib/store';
 import { uploadAssetFile } from '@/lib/supabase/client';
 import {
@@ -38,6 +40,7 @@ import {
   RequiredItem,
   SuperAdminSession,
   TherapyCategory,
+  User,
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
 import { PanchkramLogo } from './ui/PanchkramLogo';
@@ -80,6 +83,14 @@ export function SuperAdminView({
   const [thDefaultItems, setThDefaultItems] = useState<RequiredItem[]>([]);
   const [thDefaultInstructions, setThDefaultInstructions] = useState('');
   const [savingGlobal, setSavingGlobal] = useState(false);
+
+  // Reset Hospital Admin PIN State
+  const [adminPinTarget, setAdminPinTarget] = useState<{
+    admin: User;
+    hospitalName: string;
+  } | null>(null);
+  const [adminPinInput, setAdminPinInput] = useState('1234');
+  const [adminPinSaving, setAdminPinSaving] = useState(false);
 
   const pendingHospitals = useMemo(
     () => snapshot.hospitals.filter((h) => (h.approval_status ?? 'approved') === 'pending'),
@@ -145,6 +156,39 @@ export function SuperAdminView({
       });
     } finally {
       setBusyId(null);
+    }
+  }
+
+  function openResetAdminPin(admin: User, hospitalName: string) {
+    setAdminPinTarget({ admin, hospitalName });
+    setAdminPinInput(admin.pin || '1234');
+  }
+
+  async function submitAdminPinReset(pinVal: string, verb: string) {
+    if (!adminPinTarget) return;
+    setAdminPinSaving(true);
+    try {
+      await superAdminResetAdminPin({
+        adminUserId: adminPinTarget.admin.id,
+        adminName: adminPinTarget.admin.name,
+        hospitalId: adminPinTarget.admin.hospital_id,
+        newPin: pinVal,
+        superAdminName: superAdmin.name,
+      });
+      await onRefresh();
+      setToast({
+        type: 'ok',
+        msg: `Admin PIN ${verb} (${pinVal}) for ${adminPinTarget.admin.name} (${adminPinTarget.hospitalName}).`,
+      });
+      setAdminPinTarget(null);
+      setTimeout(() => setToast(null), 5000);
+    } catch (err) {
+      setToast({
+        type: 'warn',
+        msg: err instanceof Error ? err.message : 'Unable to reset Admin PIN',
+      });
+    } finally {
+      setAdminPinSaving(false);
     }
   }
 
@@ -367,12 +411,23 @@ export function SuperAdminView({
                             <p className="text-[11px] font-semibold text-teal-800 mt-1 tabular-nums">
                               Admin: {adminUser?.name ?? 'Pending'} (
                               {adminUser?.mobile ?? h.created_by_mobile})
+                              {adminUser ? ` • PIN:${adminUser.pin}` : ''}
                             </p>
                             <p className="text-[10px] text-slate-400 mt-0.5">
                               Requested {formatDisplayDate(h.created_at.slice(0, 10))}
                             </p>
                           </div>
                         </div>
+                        {adminUser && (
+                          <button
+                            type="button"
+                            onClick={() => openResetAdminPin(adminUser, h.name)}
+                            className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            Reset PIN
+                          </button>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
@@ -413,11 +468,14 @@ export function SuperAdminView({
                   approvedHospitals.map((h) => {
                     const staffCount = snapshot.users.filter((u) => u.hospital_id === h.id).length;
                     const refCount = snapshot.referrals.filter((r) => r.hospital_id === h.id).length;
+                    const adminUser = snapshot.users.find(
+                      (u) => u.hospital_id === h.id && u.role === 'admin'
+                    );
                     return (
-                      <div key={h.id} className="p-4 flex items-center justify-between gap-3">
+                      <div key={h.id} className="p-4 flex items-center justify-between gap-2.5">
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-slate-900 truncate">{h.name}</p>
-                          <p className="text-xs text-slate-500 flex items-center gap-2 tabular-nums">
+                          <p className="text-xs text-slate-500 flex items-center gap-2 tabular-nums flex-wrap">
                             <span>Dist. {h.district}</span>
                             <span>•</span>
                             <span className="inline-flex items-center gap-1">
@@ -426,15 +484,32 @@ export function SuperAdminView({
                             <span>•</span>
                             <span>{refCount} referrals</span>
                           </p>
+                          {adminUser && (
+                            <p className="text-[11px] font-semibold text-teal-800 mt-1 tabular-nums">
+                              Admin: {adminUser.name} ({adminUser.mobile}) • PIN:{adminUser.pin}
+                            </p>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={busyId === h.id}
-                          onClick={() => handleDecision(h.id, h.name, 'rejected')}
-                          className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold shrink-0"
-                        >
-                          Suspend
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {adminUser && (
+                            <button
+                              type="button"
+                              onClick={() => openResetAdminPin(adminUser, h.name)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset PIN
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === h.id}
+                            onClick={() => handleDecision(h.id, h.name, 'rejected')}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold"
+                          >
+                            Suspend
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -449,22 +524,42 @@ export function SuperAdminView({
                   Rejected / Suspended ({rejectedHospitals.length})
                 </h2>
                 <div className="ios-card divide-y divide-slate-100">
-                  {rejectedHospitals.map((h) => (
-                    <div key={h.id} className="p-4 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-700 truncate">{h.name}</p>
-                        <p className="text-xs text-slate-500">Dist. {h.district}</p>
+                  {rejectedHospitals.map((h) => {
+                    const adminUser = snapshot.users.find(
+                      (u) => u.hospital_id === h.id && u.role === 'admin'
+                    );
+                    return (
+                      <div key={h.id} className="p-4 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-700 truncate">{h.name}</p>
+                          <p className="text-xs text-slate-500">
+                            Dist. {h.district}
+                            {adminUser ? ` • Admin: ${adminUser.name} (${adminUser.mobile})` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {adminUser && (
+                            <button
+                              type="button"
+                              onClick={() => openResetAdminPin(adminUser, h.name)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset PIN
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === h.id}
+                            onClick={() => handleDecision(h.id, h.name, 'approved')}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold"
+                          >
+                            Re-Approve
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={busyId === h.id}
-                        onClick={() => handleDecision(h.id, h.name, 'approved')}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold shrink-0"
-                      >
-                        Re-Approve
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -802,6 +897,64 @@ export function SuperAdminView({
             {savingGlobal ? 'Syncing to All Hospitals...' : 'Save & Apply to All Hospitals'}
           </button>
         </form>
+      </SheetModal>
+
+      {/* Super Admin: Reset Hospital Admin PIN Sheet */}
+      <SheetModal
+        open={Boolean(adminPinTarget)}
+        onClose={() => setAdminPinTarget(null)}
+        title={`Reset Admin PIN • ${adminPinTarget?.admin.name ?? ''}`}
+        subtitle={
+          adminPinTarget
+            ? `${adminPinTarget.hospitalName} • ${adminPinTarget.admin.mobile}`
+            : ''
+        }
+      >
+        {adminPinTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await submitAdminPinReset(adminPinInput, 'updated');
+            }}
+            className="space-y-4"
+          >
+            <button
+              type="button"
+              disabled={adminPinSaving}
+              onClick={() => submitAdminPinReset('1234', 'reset to default')}
+              className="w-full h-11 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs flex items-center justify-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              1-Tap Reset Admin PIN to Default (1234)
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <label className="block text-xs font-semibold text-slate-600">
+                Or Set Custom 4-Digit Admin PIN *
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                minLength={4}
+                maxLength={4}
+                pattern="\d{4}"
+                required
+                value={adminPinInput}
+                onChange={(e) => setAdminPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="e.g. 4321"
+                className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-lg font-extrabold tracking-widest tabular-nums text-center"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={adminPinSaving || !/^\d{4}$/.test(adminPinInput)}
+              className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
+            >
+              {adminPinSaving ? 'Saving PIN...' : 'Save Custom 4-Digit Admin PIN'}
+            </button>
+          </form>
+        )}
       </SheetModal>
     </div>
   );

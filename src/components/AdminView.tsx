@@ -348,30 +348,34 @@ export function AdminView({
     setNewPinValue(target.pin);
   }
 
-  async function handleSaveTargetPin(e: React.FormEvent) {
-    e.preventDefault();
-    if (!pinTargetUser) return;
+  async function submitPinValue(target: User, pinVal: string, labelVerb: string) {
     setPinSaving(true);
     try {
       await updateUserPin({
-        targetUserId: pinTargetUser.id,
-        targetUserName: pinTargetUser.name,
-        newPin: newPinValue,
+        targetUserId: target.id,
+        targetUserName: target.name,
+        newPin: pinVal,
         hospitalId,
         actor: user,
       });
       await onRefresh();
-      if (pinTargetUser.id === user.id) {
-        setOwnPinValue(newPinValue);
+      if (target.id === user.id) {
+        setOwnPinValue(pinVal);
       }
-      const changedName = pinTargetUser.id === user.id ? 'your Admin account' : pinTargetUser.name;
+      const changedName = target.id === user.id ? 'your Admin account' : target.name;
       setPinTargetUser(null);
-      showToast('ok', `4-digit PIN updated for ${changedName}.`);
+      showToast('ok', `4-digit PIN ${labelVerb} (${pinVal}) for ${changedName}.`);
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Unable to update PIN');
     } finally {
       setPinSaving(false);
     }
+  }
+
+  async function handleSaveTargetPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pinTargetUser) return;
+    await submitPinValue(pinTargetUser, newPinValue, 'updated');
   }
 
   async function handleSaveOwnPin(e: React.FormEvent) {
@@ -1039,7 +1043,7 @@ export function AdminView({
                     className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1"
                   >
                     <KeyRound className="w-3 h-3" />
-                    PIN
+                    PIN / Reset
                   </button>
                   <button
                     type="button"
@@ -1755,9 +1759,19 @@ export function AdminView({
       >
         {pinTargetUser && (
           <form onSubmit={handleSaveTargetPin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                New 4-Digit Login PIN *
+            <button
+              type="button"
+              disabled={pinSaving}
+              onClick={() => submitPinValue(pinTargetUser, '1234', 'reset to default')}
+              className="w-full h-11 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs flex items-center justify-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              1-Tap Reset PIN to Default (1234)
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <label className="block text-xs font-semibold text-slate-600">
+                Or Set Custom 4-Digit Login PIN *
               </label>
               <input
                 type="text"
@@ -1766,7 +1780,6 @@ export function AdminView({
                 maxLength={4}
                 pattern="\d{4}"
                 required
-                autoFocus
                 value={newPinValue}
                 onChange={(e) => setNewPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="e.g. 4321"
@@ -1778,7 +1791,7 @@ export function AdminView({
               disabled={pinSaving || !/^\d{4}$/.test(newPinValue)}
               className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
             >
-              {pinSaving ? 'Updating PIN...' : 'Save New 4-Digit PIN'}
+              {pinSaving ? 'Saving PIN...' : 'Save Custom 4-Digit PIN'}
             </button>
           </form>
         )}
