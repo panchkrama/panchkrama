@@ -401,7 +401,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
               <Award className="w-5 h-5 text-amber-600 shrink-0" />
               <div>
                 <p className="text-[11px] font-bold uppercase text-amber-900">
-                  Employee of the Month ({formatMonthLabel(eom.monthKey)})
+                  Panchkrama Therapist of the Month • माह का श्रेष्ठ पंचकर्म सहायक ({formatMonthLabel(eom.monthKey)})
                 </p>
                 <p className="text-sm font-extrabold text-slate-900">{eom.therapist.name}</p>
               </div>

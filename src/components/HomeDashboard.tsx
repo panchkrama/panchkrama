@@ -186,7 +186,7 @@ export function HomeDashboard({
           <div className="flex items-center gap-1.5">
             <Award className="w-4 h-4 text-amber-600" />
             <span className="text-[12px] font-extrabold tracking-wide uppercase text-amber-900">
-              Employee of the Month • माह का श्रेष्ठ चिकित्सक सहायक
+              Panchkrama Therapist of the Month • माह का श्रेष्ठ पंचकर्म सहायक
             </span>
           </div>
           {employeeOfMonth?.isFallbackPreviousMonth && (
@@ -230,7 +230,7 @@ export function HomeDashboard({
           </div>
         ) : (
           <div className="p-4 text-xs text-slate-500">
-            Complete therapy sessions this month to crown the Employee of the Month.
+            Complete therapy sessions this month to crown the Panchkrama Therapist of the Month.
           </div>
         )}
       </div>
