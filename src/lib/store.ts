@@ -750,6 +750,39 @@ export async function saveStaffUser(input: {
   }
 }
 
+export async function updateUserPin(input: {
+  targetUserId: string;
+  targetUserName: string;
+  newPin: string;
+  hospitalId: string;
+  actor: User;
+}) {
+  const cleanPin = input.newPin.replace(/\D/g, '');
+  if (!/^\d{4}$/.test(cleanPin)) {
+    throw new Error('PIN must be exactly 4 numeric digits');
+  }
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('users')
+    .update({ pin: cleanPin })
+    .eq('id', input.targetUserId)
+    .eq('hospital_id', input.hospitalId);
+  if (error) throw new Error(error.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: input.hospitalId,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'user_pin',
+    entity_id: input.targetUserId,
+    action_summary:
+      input.targetUserId === input.actor.id
+        ? `Admin ${input.actor.name} updated their own login PIN`
+        : `Admin ${input.actor.name} updated login PIN for ${input.targetUserName}`,
+    reason: 'Admin PIN management',
+  });
+}
+
 export async function addHoliday(hospitalId: string, holidayDate: string, occasionName: string) {
   const client = getSupabaseClient();
   const { error } = await client.from('holidays').insert({

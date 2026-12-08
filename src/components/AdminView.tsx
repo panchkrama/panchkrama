@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   History,
   ImagePlus,
+  KeyRound,
   ListChecks,
   Plus,
   Search,
@@ -36,6 +37,7 @@ import {
   syncTherapyDefaultsToActiveReferrals,
   updateHospitalProfile,
   updateSystemSettings,
+  updateUserPin,
   upsertHospitalTiming,
   upsertTherapy,
 } from '@/lib/store';
@@ -118,6 +120,13 @@ export function AdminView({
   const [stPhotoUrl, setStPhotoUrl] = useState<string | null>(null);
   const [stCanRegister, setStCanRegister] = useState(false);
   const [stActive, setStActive] = useState(true);
+
+  // Quick Change PIN State (for any Staff or Admin's own PIN)
+  const [pinTargetUser, setPinTargetUser] = useState<User | null>(null);
+  const [newPinValue, setNewPinValue] = useState('');
+  const [pinSaving, setPinSaving] = useState(false);
+  const [ownPinValue, setOwnPinValue] = useState(user.pin);
+  const [ownPinSaving, setOwnPinSaving] = useState(false);
 
   // Holiday State
   const [holDate, setHolDate] = useState('');
@@ -331,6 +340,57 @@ export function AdminView({
       showToast('ok', 'Staff account saved.');
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Save failed');
+    }
+  }
+
+  function openChangePinModal(target: User) {
+    setPinTargetUser(target);
+    setNewPinValue(target.pin);
+  }
+
+  async function handleSaveTargetPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pinTargetUser) return;
+    setPinSaving(true);
+    try {
+      await updateUserPin({
+        targetUserId: pinTargetUser.id,
+        targetUserName: pinTargetUser.name,
+        newPin: newPinValue,
+        hospitalId,
+        actor: user,
+      });
+      await onRefresh();
+      if (pinTargetUser.id === user.id) {
+        setOwnPinValue(newPinValue);
+      }
+      const changedName = pinTargetUser.id === user.id ? 'your Admin account' : pinTargetUser.name;
+      setPinTargetUser(null);
+      showToast('ok', `4-digit PIN updated for ${changedName}.`);
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Unable to update PIN');
+    } finally {
+      setPinSaving(false);
+    }
+  }
+
+  async function handleSaveOwnPin(e: React.FormEvent) {
+    e.preventDefault();
+    setOwnPinSaving(true);
+    try {
+      await updateUserPin({
+        targetUserId: user.id,
+        targetUserName: user.name,
+        newPin: ownPinValue,
+        hospitalId,
+        actor: user,
+      });
+      await onRefresh();
+      showToast('ok', 'Your Admin login PIN has been updated.');
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Unable to update your PIN');
+    } finally {
+      setOwnPinSaving(false);
     }
   }
 
@@ -869,12 +929,65 @@ export function AdminView({
             </button>
           </div>
         </form>
+
+        {/* Admin Own Account PIN Update */}
+        <form onSubmit={handleSaveOwnPin} className="ios-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[14px] font-bold text-slate-900 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4 text-teal-700" />
+              Change My Admin PIN • अपना एडमिन पिन बदलें
+            </h3>
+            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+              {user.mobile}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <input
+              type="text"
+              inputMode="numeric"
+              minLength={4}
+              maxLength={4}
+              pattern="\d{4}"
+              required
+              value={ownPinValue}
+              onChange={(e) => setOwnPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="New 4-Digit PIN"
+              className="flex-1 h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
+            />
+            <button
+              type="submit"
+              disabled={ownPinSaving || !/^\d{4}$/.test(ownPinValue)}
+              className="h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold shrink-0"
+            >
+              {ownPinSaving ? 'Saving...' : 'Update My PIN'}
+            </button>
+          </div>
+        </form>
         </div>
       )}
 
       {/* Section 2: Staff Management & Therapist Photos */}
       {section === 'staff' && (
         <div className="space-y-3">
+          <div className="ios-card p-3 flex items-center justify-between gap-3 bg-teal-50/60 border-teal-200/70">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-slate-900 truncate">
+                My Admin Account ({user.name})
+              </p>
+              <p className="text-[11px] text-slate-600 tabular-nums">
+                Mobile: {user.mobile} • Current PIN: {user.pin}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openChangePinModal(user)}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Change My PIN
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={openNewStaff}
@@ -886,17 +999,18 @@ export function AdminView({
 
           <div className="ios-card divide-y divide-slate-100">
             {hospitalStaff.map((st) => (
-              <button
+              <div
                 key={st.id}
-                type="button"
-                onClick={() => openEditStaff(st)}
-                className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                className="w-full p-3.5 flex items-center justify-between gap-2.5"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar name={st.name} photoUrl={st.photo_url} size="md" />
                   <div className="min-w-0">
                     <p className="text-[14px] font-bold text-slate-900 truncate">
                       {st.name}{' '}
+                      {st.id === user.id && (
+                        <span className="text-[10px] font-bold text-teal-700">(You)</span>
+                      )}{' '}
                       {!st.is_active && (
                         <span className="text-[10px] text-rose-600">(Inactive)</span>
                       )}
@@ -918,8 +1032,24 @@ export function AdminView({
                     </p>
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-teal-700 shrink-0">Edit</span>
-              </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openChangePinModal(st)}
+                    className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold inline-flex items-center gap-1"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    PIN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditStaff(st)}
+                    className="h-8 px-2.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold"
+                  >
+                    Edit
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
         </div>
@@ -1266,9 +1396,12 @@ export function AdminView({
                 required
                 value={stPin}
                 onChange={(e) => setStPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="4-Digit PIN *"
+                placeholder="4-Digit Login PIN *"
                 className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
               />
+              <span className="text-[10px] font-semibold text-slate-500 mt-0.5 block">
+                Login PIN (4 Digits)
+              </span>
             </div>
           </div>
 
@@ -1603,6 +1736,52 @@ export function AdminView({
             Save Uniform Therapy Settings
           </button>
         </form>
+      </SheetModal>
+
+      {/* Quick Change Staff / Own Admin PIN Sheet */}
+      <SheetModal
+        open={Boolean(pinTargetUser)}
+        onClose={() => setPinTargetUser(null)}
+        title={
+          pinTargetUser?.id === user.id
+            ? 'Change My Admin PIN • अपना पिन बदलें'
+            : `Change Staff PIN • ${pinTargetUser?.name ?? ''}`
+        }
+        subtitle={
+          pinTargetUser
+            ? `${pinTargetUser.role.toUpperCase()} • ${pinTargetUser.mobile}`
+            : ''
+        }
+      >
+        {pinTargetUser && (
+          <form onSubmit={handleSaveTargetPin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                New 4-Digit Login PIN *
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                minLength={4}
+                maxLength={4}
+                pattern="\d{4}"
+                required
+                autoFocus
+                value={newPinValue}
+                onChange={(e) => setNewPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="e.g. 4321"
+                className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-200 text-lg font-extrabold tracking-widest tabular-nums text-center"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={pinSaving || !/^\d{4}$/.test(newPinValue)}
+              className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
+            >
+              {pinSaving ? 'Updating PIN...' : 'Save New 4-Digit PIN'}
+            </button>
+          </form>
+        )}
       </SheetModal>
 
       {/* Bulk Import Sheet */}
