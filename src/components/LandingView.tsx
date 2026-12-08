@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  BellRing,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   ClipboardList,
   KeyRound,
   Lock,
+  MessageCircle,
   Phone,
   PlusCircle,
   ShieldCheck,
@@ -419,56 +421,74 @@ export function LandingView({
 
         {/* Compact App Description & Basic Features Card */}
         <section className="rounded-[20px] bg-white border border-slate-200/80 p-4 shadow-xs space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h1 className="text-[13px] font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                ऐप के बारे में • About PanchKram
-              </h1>
-              <p className="text-[12px] text-slate-600 leading-snug mt-1">
-                आयुष चिकित्सालयों में पंचकर्म कतार (Queue), डॉक्टर रेफरल, मासिक थेरेपी कोटा और मरीज़ की दैनिक स्लॉट बुकिंग को सरल बनाने वाला डिजिटल सिस्टम।
-              </p>
-            </div>
+          <div>
+            <h1 className="text-[13px] font-extrabold text-slate-900 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              ऐप के बारे में • About PanchKram
+            </h1>
+            <p className="text-[12px] text-slate-600 leading-snug mt-1">
+              आयुष चिकित्सालयों में पंचकर्म कतार (Queue), डॉक्टर कोटा, स्लॉट बुकिंग, मरीज़-स्टाफ संवाद व DAUO निर्देशों का एकीकृत डिजिटल पोर्टल।
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-0.5">
             <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
               <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
                 <ClipboardList className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                रेफरल और कोटा
+                रेफरल व कोटा
               </p>
               <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
-                95+ थेरेपी, मासिक कोटा और पुराने मरीज़ का रिकॉर्ड।
+                95+ थेरेपी, मासिक कोटा व पुराने मरीज़ की हिस्ट्री।
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
               <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
                 <CalendarClock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                स्लॉट और कतार
+                स्लॉट व सामग्री टिक
               </p>
               <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
-                महीने के समय अनुसार स्लॉट बुकिंग, शून्य ओवरलैप।
+                बिना ओवरलैप स्लॉट, व टिक से तेल-सामग्री भेजें।
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
               <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
                 <UserIcon className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                मरीज़ पोर्टल
+                मरीज़ पोर्टल व फोटो
               </p>
               <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
-                मोबाइल नंबर से सत्र प्रगति, तेल व पथ्य सूची देखें।
+                थेरेपी फोटो, प्रक्रिया, प्रगति व आवश्यक सामान देखें।
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <MessageCircle className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                सीधा संवाद (Chat)
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                मरीज़-डॉक्टर व डॉक्टर-थेरेपिस्ट-एडमिन आपसी चैट।
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <BellRing className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                DAUO अलर्ट व कमांड
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                DAUO द्वारा सभी को लाइव नोटिफिकेशन व निर्देश।
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
               <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
                 <BarChart3 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                रिपोर्ट्स व DAUO
+                एडमिन व PDF रिपोर्ट
               </p>
               <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
-                तारीख़ के अनुसार A4 PDF रिपोर्ट व आधिकारिक आदेश।
+                मासिक समय, यूनिफ़ॉर्म थेरेपी व A4 PDF रिपोर्ट्स।
               </p>
             </div>
           </div>
