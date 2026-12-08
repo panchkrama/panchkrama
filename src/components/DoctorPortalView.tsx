@@ -44,6 +44,8 @@ import {
   User,
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
+import { WhatsAppDispatchSheet } from './WhatsAppDispatchSheet';
+import { WhatsAppDispatchPayload } from '@/lib/whatsapp';
 import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
 import { PatientMobileField } from './ui/PatientMobileField';
 import { SheetModal } from './ui/SheetModal';
@@ -92,6 +94,7 @@ export function DoctorPortalView({
   const [editOil, setEditOil] = useState('');
   const [editItems, setEditItems] = useState<RequiredItem[]>([]);
   const [editInstructions, setEditInstructions] = useState('');
+  const [waDispatch, setWaDispatch] = useState<WhatsAppDispatchPayload | null>(null);
 
   // Complete Doctor Procedure Sheet
   const [completingProcSessionId, setCompletingProcSessionId] = useState<string | null>(null);
@@ -286,6 +289,26 @@ export function DoctorPortalView({
         required_items: requiredItems,
         patient_instructions: patientInstructions,
         notes,
+      });
+      const hospObj = snapshot.hospitals.find((h) => h.id === hospitalId);
+      setWaDispatch({
+        hospitalName: hospObj?.name ?? 'PanchKram AYUSH Hospital',
+        patientName: res.referral.patient_name,
+        patientAge: res.referral.age,
+        patientGender: res.referral.gender,
+        patientMobile: res.referral.patient_mobile,
+        registrationNo: res.referral.registration_no,
+        therapyName: selectedTherapy.name,
+        durationMinutes: selectedTherapy.duration_minutes,
+        totalDays: requestedDays,
+        scheduledDates: res.scheduledDates,
+        slotTime: autoSlotTime,
+        prescribedOil,
+        requiredItems,
+        patientInstructions,
+        doctorName: effectiveDoctor.name,
+        senderName: `Dr. ${effectiveDoctor.name}`,
+        senderMobile: effectiveDoctor.mobile,
       });
       await onRefresh();
       setShowReferSheet(false);
@@ -1028,6 +1051,9 @@ export function DoctorPortalView({
           </form>
         )}
       </SheetModal>
+
+      {/* 1-Tap WhatsApp Dispatch to Patient */}
+      <WhatsAppDispatchSheet payload={waDispatch} onClose={() => setWaDispatch(null)} />
     </div>
   );
 }

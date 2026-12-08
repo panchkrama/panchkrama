@@ -41,6 +41,8 @@ import { SheetModal } from './ui/SheetModal';
 
 interface LandingViewProps {
   galleryPhotos: GalleryPhoto[];
+  initialLoginType?: 'patient' | 'user' | 'admin' | 'do';
+  initialMobile?: string;
   onAuthenticated: (user: User) => Promise<void> | void;
   onPatientAuthenticated: (patient: PatientSessionProfile) => Promise<void> | void;
   onSuperAdminAuthenticated: (sa: SuperAdminSession) => Promise<void> | void;
@@ -81,6 +83,8 @@ const CURATED_PANCHAKARMA_SLIDES = [
 
 export function LandingView({
   galleryPhotos,
+  initialLoginType,
+  initialMobile,
   onAuthenticated,
   onPatientAuthenticated,
   onSuperAdminAuthenticated,
@@ -98,8 +102,10 @@ export function LandingView({
   }, [galleryPhotos]);
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const [loginType, setLoginType] = useState<'patient' | 'user' | 'admin' | 'do'>('user');
-  const [mobile, setMobile] = useState('');
+  const [loginType, setLoginType] = useState<'patient' | 'user' | 'admin' | 'do'>(
+    initialLoginType ?? 'user'
+  );
+  const [mobile, setMobile] = useState(initialMobile ?? '');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

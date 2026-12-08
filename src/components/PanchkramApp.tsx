@@ -22,6 +22,7 @@ import {
   loadPatientSnapshot,
   loadPublicLandingData,
   loadSnapshot,
+  loginPatientByMobile,
   setStoredPatientMobile,
   setStoredSessionUserId,
   setStoredSuperAdmin,
@@ -59,6 +60,10 @@ export function PanchkramApp() {
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [hospitalFilter, setHospitalFilter] = useState<string>('ALL_DISTRICT');
   const [dismissedOrderIds, setDismissedOrderIds] = useState<string[]>([]);
+  const [urlPrefill, setUrlPrefill] = useState<{
+    loginType?: 'patient' | 'user';
+    mobile?: string;
+  }>({});
   const [loading, setLoading] = useState(true);
 
   const refreshData = useCallback(async () => {
@@ -88,6 +93,39 @@ export function PanchkramApp() {
         const savedUserId = getStoredSessionUserId();
         const savedPatientMobile = getStoredPatientMobile();
         const savedSuperAdmin = getStoredSuperAdmin();
+        const urlParams =
+          typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const urlPortal = urlParams?.get('portal');
+        const urlMobile = (urlParams?.get('mobile') ?? '').replace(/\D/g, '').slice(-10);
+
+        if (
+          urlPortal === 'patient' &&
+          urlMobile.length === 10 &&
+          isSupabaseConfigured()
+        ) {
+          const patRes = await loginPatientByMobile(urlMobile);
+          if (!cancelled && patRes.patient) {
+            const pData = await loadPatientSnapshot(patRes.patient.mobile);
+            if (!cancelled) {
+              setStoredSessionUserId(null);
+              setStoredSuperAdmin(null);
+              setStoredPatientMobile(patRes.patient.mobile);
+              setCurrentUser(null);
+              setSuperAdminSession(null);
+              setSnapshot(pData);
+              setPatientSession(patRes.patient);
+              window.history.replaceState({}, '', '/');
+              return;
+            }
+          } else if (!cancelled) {
+            setUrlPrefill({ loginType: 'patient', mobile: urlMobile });
+          }
+        } else if (urlPortal === 'doctor' && urlMobile.length === 10 && !savedUserId) {
+          if (!cancelled) {
+            setUrlPrefill({ loginType: 'user', mobile: urlMobile });
+          }
+        }
+
         if ((savedUserId || savedSuperAdmin) && isSupabaseConfigured()) {
           const data = await loadSnapshot();
           if (cancelled) return;
@@ -102,6 +140,10 @@ export function PanchkramApp() {
               setHospitalFilter(
                 found.role === 'district_officer' ? 'ALL_DISTRICT' : found.hospital_id
               );
+              if (urlPortal === 'doctor' && found.role === 'doctor') {
+                setActiveTab('doctor');
+                window.history.replaceState({}, '', '/');
+              }
             }
           }
         } else if (savedPatientMobile && isSupabaseConfigured()) {
@@ -272,6 +314,8 @@ export function PanchkramApp() {
       <>
         <LandingView
           galleryPhotos={publicGallery}
+          initialLoginType={urlPrefill.loginType}
+          initialMobile={urlPrefill.mobile}
           onAuthenticated={handleAuthenticated}
           onPatientAuthenticated={handlePatientAuthenticated}
           onSuperAdminAuthenticated={handleSuperAdminAuthenticated}

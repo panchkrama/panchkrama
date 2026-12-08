@@ -1024,7 +1024,12 @@ export async function createReferral(input: {
   required_items?: RequiredItem[];
   patient_instructions?: string;
   notes?: string;
-}): Promise<{ referral: PatientReferral; quotaMonthUsed: string; rolledOverToNextMonth: boolean }> {
+}): Promise<{
+  referral: PatientReferral;
+  quotaMonthUsed: string;
+  rolledOverToNextMonth: boolean;
+  scheduledDates: string[];
+}> {
   const cleanPatientMobile = input.patient_mobile.replace(/\D/g, '').slice(-10);
   if (cleanPatientMobile.length !== 10) {
     throw new Error('Enter a valid 10-digit Patient Mobile Number');
@@ -1177,7 +1182,12 @@ export async function createReferral(input: {
     const { error: sErr } = await client.from('therapy_sessions').insert(newSessions);
     if (sErr) throw new Error(sErr.message);
   }
-  return { referral, quotaMonthUsed: targetMonth, rolledOverToNextMonth };
+  return {
+    referral,
+    quotaMonthUsed: targetMonth,
+    rolledOverToNextMonth,
+    scheduledDates: newSessions.map((s) => s.scheduled_date),
+  };
 }
 
 export async function planReferralSlots(

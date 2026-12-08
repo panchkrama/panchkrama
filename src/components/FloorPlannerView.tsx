@@ -9,6 +9,7 @@ import {
   Clock,
   IndianRupee,
   Lock,
+  MessageCircle,
   PackageCheck,
   Pencil,
   Phone,
@@ -44,6 +45,7 @@ import {
   markSessionCompleted,
   planReferralSlots,
   recordSessionOrReferralPayment,
+  sendChatMessage,
   updateReferralSamagri,
 } from '@/lib/store';
 import {
@@ -53,10 +55,16 @@ import {
   PatientReferral,
   PaymentMode,
   RequiredItem,
+  TherapyMaster,
   TherapySession,
   User,
 } from '@/lib/types';
+import {
+  buildDoctorNotificationMessage,
+  WhatsAppDispatchPayload,
+} from '@/lib/whatsapp';
 import { SamagriFields } from './SamagriEditorSheet';
+import { WhatsAppDispatchSheet } from './WhatsAppDispatchSheet';
 import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
 import { PatientMobileField } from './ui/PatientMobileField';
 import { SheetModal } from './ui/SheetModal';
@@ -119,6 +127,7 @@ export function FloorPlannerView({
   const [editOil, setEditOil] = useState('');
   const [editItems, setEditItems] = useState<RequiredItem[]>([]);
   const [editInstructions, setEditInstructions] = useState('');
+  const [waDispatch, setWaDispatch] = useState<WhatsAppDispatchPayload | null>(null);
 
   // Payment / Complete Sheet
   const [payingTarget, setPayingTarget] = useState<{
@@ -356,6 +365,66 @@ export function FloorPlannerView({
     setTimeout(() => setToast(null), 4500);
   }
 
+  const hospitalObj = snapshot.hospitals.find((h) => h.id === hospitalId);
+
+  function buildPayloadForReferral(
+    ref: PatientReferral,
+    th: TherapyMaster | undefined,
+    dates: string[],
+    slotTime?: string
+  ): WhatsAppDispatchPayload {
+    const doc = userMap.get(ref.doctor_id);
+    return {
+      hospitalName: hospitalObj?.name ?? 'PanchKram AYUSH Hospital',
+      patientName: ref.patient_name,
+      patientAge: ref.age,
+      patientGender: ref.gender,
+      patientMobile: ref.patient_mobile,
+      registrationNo: ref.registration_no,
+      therapyName: th?.name ?? 'Panchakarma Therapy',
+      durationMinutes: th?.duration_minutes ?? 30,
+      totalDays: ref.total_days,
+      scheduledDates: dates,
+      slotTime,
+      prescribedOil: ref.prescribed_oil,
+      requiredItems: ref.required_items,
+      patientInstructions: ref.patient_instructions,
+      doctorName: doc?.name,
+      doctorMobile: doc?.mobile,
+      senderName: user.name,
+      senderMobile: user.mobile,
+    };
+  }
+
+  async function dispatchInAppAndWhatsApp(
+    ref: PatientReferral,
+    th: TherapyMaster | undefined,
+    dates: string[],
+    slotTime?: string
+  ) {
+    const payload = buildPayloadForReferral(ref, th, dates, slotTime);
+    let doctorInAppNotified = false;
+    if (ref.doctor_id && ref.doctor_id !== user.id) {
+      try {
+        await sendChatMessage({
+          hospitalId,
+          senderType: 'staff',
+          senderId: user.id,
+          senderName: user.name,
+          senderRole: user.role,
+          recipientType: 'staff',
+          recipientId: ref.doctor_id,
+          referralId: ref.id,
+          message: buildDoctorNotificationMessage(payload),
+        });
+        doctorInAppNotified = true;
+      } catch {
+        // Non-blocking: registration is already saved
+      }
+    }
+    setWaDispatch({ ...payload, doctorInAppNotified });
+  }
+
   async function handleConfirmPlanDates() {
     if (!planningRef || !planPreview) return;
     const chosenSlot = planSlotTime || planPreview.slots[0]?.value || '';
@@ -365,12 +434,15 @@ export function FloorPlannerView({
     }
     setBusyId(planningRef.id);
     try {
-      const res = await planReferralSlots(planningRef.id, planStartDate, chosenSlot);
+      const targetRef = planningRef;
+      const targetTherapy = therapyMap.get(targetRef.therapy_id);
+      const res = await planReferralSlots(targetRef.id, planStartDate, chosenSlot);
+      await dispatchInAppAndWhatsApp(targetRef, targetTherapy, res.dates, chosenSlot);
       await onRefresh();
       setPlanningRef(null);
       showToast(
         'ok',
-        `Blocked ${res.dates.length} slots (${formatSlotRangeDisplay(chosenSlot)}) for ${planningRef.patient_name}.`
+        `Blocked ${res.dates.length} slots (${formatSlotRangeDisplay(chosenSlot)}) for ${targetRef.patient_name}.`
       );
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Unable to block dates');
@@ -410,6 +482,12 @@ export function FloorPlannerView({
         required_items: regItems,
         patient_instructions: regInstructions,
       });
+      await dispatchInAppAndWhatsApp(
+        res.referral,
+        selectedRegTherapy,
+        res.scheduledDates,
+        chosenSlot
+      );
       await onRefresh();
       setRegisterOpen(false);
       setRegNo('');
@@ -1032,19 +1110,42 @@ export function FloorPlannerView({
                               ? `${filterRealItems(ref.required_items).length} items tagged`
                               : 'No oil/items tagged'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSamagriRef(ref);
-                          setEditOil(ref.prescribed_oil ?? '');
-                          setEditItems(ref.required_items ?? []);
-                          setEditInstructions(ref.patient_instructions ?? '');
-                        }}
-                        className="text-teal-700 font-bold inline-flex items-center gap-1 shrink-0"
-                      >
-                        <PackageCheck className="w-3.5 h-3.5" />
-                        Items &amp; Diet
-                      </button>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const refDates = snapshot.sessions
+                              .filter((s) => s.referral_id === ref.id && s.status !== 'cancelled')
+                              .map((s) => s.scheduled_date)
+                              .sort();
+                            setWaDispatch(
+                              buildPayloadForReferral(
+                                ref,
+                                th,
+                                refDates.length > 0 ? refDates : [ses.scheduled_date],
+                                ses.slot_time
+                              )
+                            );
+                          }}
+                          className="text-emerald-700 font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSamagriRef(ref);
+                            setEditOil(ref.prescribed_oil ?? '');
+                            setEditItems(ref.required_items ?? []);
+                            setEditInstructions(ref.patient_instructions ?? '');
+                          }}
+                          className="text-teal-700 font-bold inline-flex items-center gap-1"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          Items &amp; Diet
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1743,6 +1844,9 @@ export function FloorPlannerView({
           </form>
         )}
       </SheetModal>
+
+      {/* 1-Tap Instant WhatsApp Dispatch Modal */}
+      <WhatsAppDispatchSheet payload={waDispatch} onClose={() => setWaDispatch(null)} />
     </div>
   );
 }
