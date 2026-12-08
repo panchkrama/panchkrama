@@ -25,6 +25,7 @@ export function filterRealItems(items?: RequiredItem[] | null): RequiredItem[] {
 }
 
 export const AYURVEDIC_OILS: string[] = [
+  'Any Oil (कोई भी तेल)',
   'Ksheerabala Taila (क्षीरबला तैल)',
   'Brahmi Taila (ब्राह्मी तैल)',
   'Dhanwantharam Taila (धन्वन्तर तैल)',
