@@ -34,6 +34,7 @@ import {
   PatientSessionProfile,
   SuperAdminSession,
   User,
+  UTTARAKHAND_DISTRICTS,
 } from '@/lib/types';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 import { SheetModal } from './ui/SheetModal';
@@ -603,14 +604,19 @@ export function LandingView({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">District • जिला *</label>
-              <input
-                type="text"
+              <select
                 required
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
-                placeholder="e.g. Nainital"
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-teal-600 focus:outline-none"
-              />
+                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 focus:bg-white focus:border-teal-600 focus:outline-none"
+              >
+                <option value="">-- Select District --</option>
+                {UTTARAKHAND_DISTRICTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Admin Name *</label>

@@ -9,6 +9,22 @@ export type PaymentMode = 'none' | 'cash' | 'upi' | 'receipt';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export const UTTARAKHAND_DISTRICTS: readonly string[] = [
+  'Almora',
+  'Bageshwar',
+  'Chamoli',
+  'Champawat',
+  'Dehradun',
+  'Haridwar',
+  'Nainital',
+  'Pauri Garhwal',
+  'Pithoragarh',
+  'Rudraprayag',
+  'Tehri Garhwal',
+  'Udham Singh Nagar',
+  'Uttarkashi',
+];
+
 export interface Hospital {
   id: string;
   name: string;

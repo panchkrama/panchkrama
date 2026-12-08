@@ -56,6 +56,7 @@ import {
   TherapyMaster,
   User,
   UserRole,
+  UTTARAKHAND_DISTRICTS,
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
 import { Avatar } from './ui/Avatar';
@@ -765,14 +766,23 @@ export function AdminView({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  District
+                  District • जिला
                 </label>
-                <input
-                  type="text"
+                <select
                   value={hospDistrict}
                   onChange={(e) => setHospDistrict(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-                />
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium"
+                >
+                  <option value="">-- Select District --</option>
+                  {hospDistrict && !UTTARAKHAND_DISTRICTS.includes(hospDistrict) && (
+                    <option value={hospDistrict}>{hospDistrict}</option>
+                  )}
+                  {UTTARAKHAND_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1317,14 +1327,22 @@ export function AdminView({
             placeholder="Hospital Name *"
             className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
           />
-          <input
-            type="text"
+          <select
             required
             value={newHospDistrict}
             onChange={(e) => setNewHospDistrict(e.target.value)}
-            placeholder="District *"
-            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
-          />
+            className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium"
+          >
+            <option value="">-- Select Uttarakhand District * --</option>
+            {newHospDistrict && !UTTARAKHAND_DISTRICTS.includes(newHospDistrict) && (
+              <option value={newHospDistrict}>{newHospDistrict}</option>
+            )}
+            {UTTARAKHAND_DISTRICTS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
           <input
             type="text"
             value={newHospAddress}
