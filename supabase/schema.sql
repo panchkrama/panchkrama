@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS hospitals (
   address TEXT NOT NULL DEFAULT '',
   logo_url TEXT,
   created_by_mobile TEXT,
+  approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -160,9 +161,34 @@ CREATE TABLE IF NOT EXISTS do_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 13. SUPER ADMINS (Locked down: verified only via SECURITY DEFINER RPC)
+CREATE TABLE IF NOT EXISTS super_admins (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  mobile TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT 'Super Admin',
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE FUNCTION verify_super_admin(p_mobile TEXT, p_password TEXT)
+RETURNS TABLE (id UUID, mobile TEXT, name TEXT)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  RETURN QUERY
+  SELECT sa.id, sa.mobile, sa.name
+  FROM super_admins sa
+  WHERE sa.mobile = p_mobile
+    AND sa.password_hash = extensions.crypt(p_password, sa.password_hash);
+END;
+$$;
+
 -- Idempotent column upgrades for live migrations
 ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS slot_time TEXT DEFAULT '';
 ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS created_by_mobile TEXT;
+ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE hospitals ALTER COLUMN approval_status SET DEFAULT 'pending';
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS registration_no TEXT DEFAULT '';
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS prescribed_oil TEXT DEFAULT '';
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS required_items JSONB NOT NULL DEFAULT '[]'::jsonb;
@@ -236,6 +262,7 @@ ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE hospital_timings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE do_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE super_admins ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "App access hospitals" ON hospitals;
 CREATE POLICY "App access hospitals" ON hospitals FOR ALL USING (true) WITH CHECK (true);

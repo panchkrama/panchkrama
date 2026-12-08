@@ -25,6 +25,7 @@ import {
   PatientSessionProfile,
   PaymentMode,
   RequiredItem,
+  SuperAdminSession,
   SystemSettings,
   TherapyMaster,
   TherapySession,
@@ -34,6 +35,7 @@ import {
 
 const SESSION_KEY = 'panchkram_active_user_id_v1';
 const PATIENT_MOBILE_KEY = 'panchkram_patient_mobile_v1';
+const SUPER_ADMIN_KEY = 'panchkram_super_admin_v1';
 
 function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -149,6 +151,81 @@ export function setStoredPatientMobile(mobile: string | null) {
   else localStorage.removeItem(PATIENT_MOBILE_KEY);
 }
 
+export function getStoredSuperAdmin(): SuperAdminSession | null {
+  if (typeof window === 'undefined') return null;
+  const raw = localStorage.getItem(SUPER_ADMIN_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as SuperAdminSession;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSuperAdmin(sa: SuperAdminSession | null) {
+  if (typeof window === 'undefined') return;
+  if (sa) localStorage.setItem(SUPER_ADMIN_KEY, JSON.stringify(sa));
+  else localStorage.removeItem(SUPER_ADMIN_KEY);
+}
+
+export async function loginSuperAdmin(
+  mobile: string,
+  password: string
+): Promise<{ superAdmin: SuperAdminSession | null; error?: string }> {
+  const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10 || !password) {
+    return { superAdmin: null, error: 'Invalid credentials' };
+  }
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('verify_super_admin', {
+    p_mobile: cleanMobile,
+    p_password: password,
+  });
+  if (error) return { superAdmin: null, error: error.message };
+  if (!data || !Array.isArray(data) || data.length === 0) {
+    return { superAdmin: null, error: 'Invalid Super Admin username or password' };
+  }
+  return { superAdmin: data[0] as SuperAdminSession };
+}
+
+export async function reviewHospitalRequest(
+  hospitalId: string,
+  decision: 'approved' | 'rejected',
+  superAdminName: string
+) {
+  const client = getSupabaseClient();
+  const { error: hErr } = await client
+    .from('hospitals')
+    .update({ approval_status: decision })
+    .eq('id', hospitalId);
+  if (hErr) throw new Error(hErr.message);
+
+  if (decision === 'approved') {
+    const { error: uErr } = await client
+      .from('users')
+      .update({ is_active: true })
+      .eq('hospital_id', hospitalId)
+      .eq('role', 'admin');
+    if (uErr) throw new Error(uErr.message);
+  } else {
+    const { error: uErr } = await client
+      .from('users')
+      .update({ is_active: false })
+      .eq('hospital_id', hospitalId);
+    if (uErr) throw new Error(uErr.message);
+  }
+
+  await client.from('audit_logs').insert({
+    hospital_id: hospitalId,
+    actor_user_id: null,
+    actor_name: superAdminName,
+    entity_type: 'hospital_approval',
+    entity_id: hospitalId,
+    action_summary: `Super Admin marked hospital registration as ${decision.toUpperCase()}`,
+    reason: 'Super Admin hospital verification',
+  });
+}
+
 export async function loginPatientByMobile(
   mobile: string
 ): Promise<{ patient: PatientSessionProfile | null; error?: string }> {
@@ -196,13 +273,37 @@ export async function loginWithMobileAndPin(
     .select('*')
     .eq('mobile', cleanMobile)
     .eq('pin', pin)
-    .eq('is_active', true)
     .maybeSingle();
 
   if (error) return { user: null, error: error.message };
   if (!data) return { user: null, error: 'Invalid Mobile Number or 4-Digit PIN' };
 
   const found = data as User;
+  const { data: hosp } = await client
+    .from('hospitals')
+    .select('approval_status')
+    .eq('id', found.hospital_id)
+    .maybeSingle();
+
+  if (hosp?.approval_status === 'pending') {
+    return {
+      user: null,
+      error:
+        'Pending Super Admin Approval: Your hospital registration is awaiting approval. (सुपर एडमिन की स्वीकृति लंबित है)',
+    };
+  }
+  if (hosp?.approval_status === 'rejected') {
+    return {
+      user: null,
+      error: 'This Hospital registration request was rejected by Super Admin.',
+    };
+  }
+  if (!found.is_active) {
+    return {
+      user: null,
+      error: 'Account is inactive or awaiting approval.',
+    };
+  }
   if (loginType === 'admin' && found.role !== 'admin') {
     return {
       user: null,
@@ -258,6 +359,7 @@ export async function createHospitalAndAdmin(input: {
     address: input.address.trim(),
     logo_url: input.logoUrl ?? null,
     created_by_mobile: cleanMobile,
+    approval_status: 'pending',
     created_at: new Date().toISOString(),
   };
 
@@ -279,7 +381,7 @@ export async function createHospitalAndAdmin(input: {
     pin: input.pin,
     role: 'admin',
     gender: 'na',
-    is_active: true,
+    is_active: false, // Locked until Super Admin approves the hospital
     created_at: new Date().toISOString(),
   };
 
@@ -332,6 +434,7 @@ export async function createHospitalByAdmin(input: {
     address: input.address.trim(),
     logo_url: input.logoUrl ?? null,
     created_by_mobile: input.actor.mobile,
+    approval_status: 'pending',
     created_at: new Date().toISOString(),
   };
 
@@ -422,6 +525,16 @@ export async function saveStaffUser(input: {
   if (!/^\d{4}$/.test(input.pin)) throw new Error('PIN must be 4 digits');
 
   const client = getSupabaseClient();
+  const { data: hosp } = await client
+    .from('hospitals')
+    .select('approval_status')
+    .eq('id', input.hospital_id)
+    .maybeSingle();
+  if (hosp && hosp.approval_status !== 'approved') {
+    throw new Error(
+      'This hospital is not yet approved by Super Admin. Staff creation is locked until approval.'
+    );
+  }
   if (input.id) {
     const { error } = await client
       .from('users')

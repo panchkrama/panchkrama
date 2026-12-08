@@ -7,6 +7,8 @@ export type ReferralStatus = 'pending_plan' | 'active' | 'completed' | 'dropped_
 export type SessionStatus = 'scheduled' | 'completed' | 'absent' | 'cancelled';
 export type PaymentMode = 'none' | 'cash' | 'upi' | 'receipt';
 
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface Hospital {
   id: string;
   name: string;
@@ -14,7 +16,14 @@ export interface Hospital {
   address: string;
   logo_url?: string | null;
   created_by_mobile?: string | null;
+  approval_status?: ApprovalStatus;
   created_at: string;
+}
+
+export interface SuperAdminSession {
+  id: string;
+  mobile: string;
+  name: string;
 }
 
 export interface User {

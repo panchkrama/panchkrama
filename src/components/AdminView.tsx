@@ -272,12 +272,14 @@ export function AdminView({
         actor: user,
       });
       await onRefresh();
-      onSelectHospital(created.id);
       setAddHospOpen(false);
       setNewHospName('');
       setNewHospAddress('');
       setNewHospLogo(null);
-      showToast('ok', `Added ${created.name} with 95 official therapies.`);
+      showToast(
+        'ok',
+        `Request sent to Super Admin for ${created.name}. It will activate once approved.`
+      );
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Failed to add hospital');
     }
@@ -848,12 +850,14 @@ export function AdminView({
           <div className="ios-card divide-y divide-slate-100">
             {adminManagedHospitals.map((h) => {
               const isSelected = h.id === hospitalId;
+              const status = h.approval_status ?? 'approved';
               return (
                 <button
                   key={h.id}
                   type="button"
+                  disabled={status !== 'approved'}
                   onClick={() => onSelectHospital(h.id)}
-                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 disabled:opacity-70 transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-[14px] font-bold text-slate-900 truncate">{h.name}</p>
@@ -861,7 +865,17 @@ export function AdminView({
                       Dist. {h.district} {h.address ? `• ${h.address}` : ''}
                     </p>
                   </div>
-                  {isSelected ? (
+                  {status !== 'approved' ? (
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                        status === 'pending'
+                          ? 'bg-amber-50 text-amber-800'
+                          : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {status === 'pending' ? 'Pending Approval' : 'Rejected'}
+                    </span>
+                  ) : isSelected ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 text-[11px] font-bold shrink-0">
                       <Check className="w-3.5 h-3.5" /> Active
                     </span>

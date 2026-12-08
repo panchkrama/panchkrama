@@ -17,11 +17,13 @@ import {
   emptySnapshot,
   getStoredPatientMobile,
   getStoredSessionUserId,
+  getStoredSuperAdmin,
   isSupabaseConfigured,
   loadPublicLandingData,
   loadSnapshot,
   setStoredPatientMobile,
   setStoredSessionUserId,
+  setStoredSuperAdmin,
   updateStaffOwnPhoto,
 } from '@/lib/store';
 import { uploadAssetFile } from '@/lib/supabase/client';
@@ -29,6 +31,7 @@ import {
   GalleryPhoto,
   PanchkramDataSnapshot,
   PatientSessionProfile,
+  SuperAdminSession,
   User,
 } from '@/lib/types';
 import { AdminView } from './AdminView';
@@ -40,6 +43,7 @@ import { LandingView } from './LandingView';
 import { MessagesView } from './MessagesView';
 import { PatientPortalView } from './PatientPortalView';
 import { ReportsView } from './ReportsView';
+import { SuperAdminView } from './SuperAdminView';
 import { Avatar } from './ui/Avatar';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 
@@ -50,6 +54,7 @@ export function PanchkramApp() {
   const [publicGallery, setPublicGallery] = useState<GalleryPhoto[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [patientSession, setPatientSession] = useState<PatientSessionProfile | null>(null);
+  const [superAdminSession, setSuperAdminSession] = useState<SuperAdminSession | null>(null);
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [hospitalFilter, setHospitalFilter] = useState<string>('ALL_DISTRICT');
   const [adminSelectedHospitalId, setAdminSelectedHospitalId] = useState<string>('');
@@ -83,12 +88,15 @@ export function PanchkramApp() {
       try {
         const savedUserId = getStoredSessionUserId();
         const savedPatientMobile = getStoredPatientMobile();
-        if ((savedUserId || savedPatientMobile) && isSupabaseConfigured()) {
+        const savedSuperAdmin = getStoredSuperAdmin();
+        if ((savedUserId || savedPatientMobile || savedSuperAdmin) && isSupabaseConfigured()) {
           const data = await loadSnapshot();
           if (cancelled) return;
           setSnapshot(data);
           setPublicGallery(data.galleryPhotos);
-          if (savedUserId) {
+          if (savedSuperAdmin) {
+            setSuperAdminSession(savedSuperAdmin);
+          } else if (savedUserId) {
             const found = data.users.find((u) => u.id === savedUserId && u.is_active) ?? null;
             setCurrentUser(found);
             if (found) {
@@ -127,7 +135,9 @@ export function PanchkramApp() {
 
   async function handleAuthenticated(user: User) {
     setStoredPatientMobile(null);
+    setStoredSuperAdmin(null);
     setPatientSession(null);
+    setSuperAdminSession(null);
     setStoredSessionUserId(user.id);
     await refreshData();
     setCurrentUser(user);
@@ -140,17 +150,31 @@ export function PanchkramApp() {
 
   async function handlePatientAuthenticated(patient: PatientSessionProfile) {
     setStoredSessionUserId(null);
+    setStoredSuperAdmin(null);
     setCurrentUser(null);
+    setSuperAdminSession(null);
     setStoredPatientMobile(patient.mobile);
     await refreshData();
     setPatientSession(patient);
   }
 
-  async function handleLogout() {
+  async function handleSuperAdminAuthenticated(sa: SuperAdminSession) {
     setStoredSessionUserId(null);
     setStoredPatientMobile(null);
     setCurrentUser(null);
     setPatientSession(null);
+    setStoredSuperAdmin(sa);
+    await refreshData();
+    setSuperAdminSession(sa);
+  }
+
+  async function handleLogout() {
+    setStoredSessionUserId(null);
+    setStoredPatientMobile(null);
+    setStoredSuperAdmin(null);
+    setCurrentUser(null);
+    setPatientSession(null);
+    setSuperAdminSession(null);
     setActiveTab('home');
     try {
       const pub = await loadPublicLandingData();
@@ -211,6 +235,18 @@ export function PanchkramApp() {
     );
   }
 
+  // Super Admin Console
+  if (superAdminSession) {
+    return (
+      <SuperAdminView
+        superAdmin={superAdminSession}
+        snapshot={snapshot}
+        onRefresh={refreshData}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   // Patient Portal View
   if (patientSession) {
     return (
@@ -231,6 +267,7 @@ export function PanchkramApp() {
           galleryPhotos={publicGallery}
           onAuthenticated={handleAuthenticated}
           onPatientAuthenticated={handlePatientAuthenticated}
+          onSuperAdminAuthenticated={handleSuperAdminAuthenticated}
         />
         <div className="fixed bottom-3 left-0 right-0 z-50 pointer-events-none">
           <div className="pointer-events-auto">
