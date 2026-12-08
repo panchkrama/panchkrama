@@ -29,6 +29,7 @@ import {
   THERAPY_PHOTO_PRESETS,
 } from '@/lib/therapy-images';
 import {
+  enforceDurationCategory,
   formatPerformedByLabel,
   formatTherapyCategoryLabel,
   GlobalTherapyCatalogItem,
@@ -147,13 +148,24 @@ export function SuperAdminView({
     }
   }
 
+  function handleThDurationChange(nextVal: string) {
+    const prevNum = Number(thDur) || 0;
+    const nextNum = Number(nextVal) || 0;
+    setThDur(nextVal);
+    if (nextNum >= 30) {
+      setThCat('long');
+    } else if (prevNum >= 30 && nextNum > 0 && nextNum < 30) {
+      setThCat('short');
+    }
+  }
+
   function openGlobalTherapyModal(item?: GlobalTherapyCatalogItem) {
     if (item) {
       const isSeedOnly = item.id.startsWith('seed-');
       setEditingGlobal(isSeedOnly ? null : item);
       setThSr(String(item.sr_no));
       setThName(item.name);
-      setThCat(item.category);
+      setThCat(enforceDurationCategory(item.duration_minutes, item.category));
       setThPerf(item.performed_by);
       setThDur(String(item.duration_minutes));
       setThRate(String(item.rate));
@@ -172,7 +184,7 @@ export function SuperAdminView({
       const nextSr = Math.max(0, ...effectiveGlobalCatalog.map((x) => x.sr_no)) + 1;
       setThSr(String(nextSr));
       setThName('');
-      setThCat('short');
+      setThCat('long');
       setThPerf('therapist');
       setThDur('30');
       setThRate('0');
@@ -190,14 +202,15 @@ export function SuperAdminView({
     e.preventDefault();
     setSavingGlobal(true);
     try {
+      const durationMinutes = Math.max(5, Number(thDur) || 30);
       await saveGlobalTherapyAndSyncAllHospitals({
         id: editingGlobal?.id,
         previousName: editingGlobal?.name,
         sr_no: Number(thSr) || 96,
         name: thName.trim(),
-        category: thCat,
+        category: enforceDurationCategory(durationMinutes, thCat),
         performed_by: thPerf,
-        duration_minutes: Math.max(5, Number(thDur) || 30),
+        duration_minutes: durationMinutes,
         rate: Math.max(0, Number(thRate) || 0),
         is_active: thActive,
         image_url: thImageUrl.trim(),
@@ -609,13 +622,24 @@ export function SuperAdminView({
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">Category</label>
               <select
-                value={thCat}
-                onChange={(e) => setThCat(e.target.value as TherapyCategory)}
+                value={(Number(thDur) || 0) >= 30 ? 'long' : thCat}
+                onChange={(e) =>
+                  setThCat(
+                    enforceDurationCategory(Number(thDur) || 0, e.target.value as TherapyCategory)
+                  )
+                }
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
               >
                 <option value="long">Long Therapy</option>
-                <option value="short">Short Therapy</option>
+                <option value="short" disabled={(Number(thDur) || 0) >= 30}>
+                  Short Therapy{(Number(thDur) || 0) >= 30 ? ' (Locked: 30+ min = Long)' : ''}
+                </option>
               </select>
+              {(Number(thDur) || 0) >= 30 && (
+                <p className="text-[10px] font-semibold text-teal-700 mt-1">
+                  30+ mins = Auto Long Therapy (Short disabled)
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -637,7 +661,7 @@ export function SuperAdminView({
           <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
             <RotaryDurationDial
               value={Number(thDur) || 30}
-              onChange={(mins) => setThDur(String(mins))}
+              onChange={(mins) => handleThDurationChange(String(mins))}
               label="Individual Duration (min)"
             />
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
@@ -648,7 +672,7 @@ export function SuperAdminView({
                 max={240}
                 required
                 value={thDur}
-                onChange={(e) => setThDur(e.target.value)}
+                onChange={(e) => handleThDurationChange(e.target.value)}
                 className="w-24 h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 tabular-nums text-center"
               />
             </div>

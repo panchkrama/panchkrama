@@ -47,6 +47,7 @@ import {
 } from '@/lib/therapy-images';
 import {
   DoctorDesignation,
+  enforceDurationCategory,
   formatPerformedByLabel,
   formatTherapyCategoryLabel,
   PanchkramDataSnapshot,
@@ -371,12 +372,23 @@ export function AdminView({
     }
   }
 
+  function handleThDurationChange(nextVal: string) {
+    const prevNum = Number(thDur) || 0;
+    const nextNum = Number(nextVal) || 0;
+    setThDur(nextVal);
+    if (nextNum >= 30) {
+      setThCat('long');
+    } else if (prevNum >= 30 && nextNum > 0 && nextNum < 30) {
+      setThCat('short');
+    }
+  }
+
   function openEditTherapy(t?: TherapyMaster) {
     if (t) {
       setEditingTherapy(t);
       setThSr(String(t.sr_no));
       setThName(t.name);
-      setThCat(t.category);
+      setThCat(enforceDurationCategory(t.duration_minutes, t.category));
       setThPerf(t.performed_by);
       setThDur(String(t.duration_minutes));
       setThRate(String(t.rate));
@@ -412,14 +424,15 @@ export function AdminView({
   async function handleSaveTherapy(e: React.FormEvent) {
     e.preventDefault();
     try {
+      const durationMinutes = Math.max(5, Number(thDur) || 20);
       await upsertTherapy({
         id: editingTherapy?.id,
         hospital_id: hospitalId,
         sr_no: Number(thSr) || 96,
         name: thName.trim(),
-        category: thCat,
+        category: enforceDurationCategory(durationMinutes, thCat),
         performed_by: thPerf,
-        duration_minutes: Math.max(5, Number(thDur) || 20),
+        duration_minutes: durationMinutes,
         rate: Math.max(0, Number(thRate) || 0),
         is_active: thActive,
         image_url: thImageUrl.trim(),
@@ -465,8 +478,9 @@ export function AdminView({
         const name = parts[0];
         const rawCat = (parts[1] ?? '').toLowerCase();
         const duration_minutes = Number(parts[3]) || 30;
-        const category: TherapyCategory =
-          rawCat === 'long' ? 'long' : rawCat === 'short' ? 'short' : duration_minutes >= 40 ? 'long' : 'short';
+        const parsedCategory: TherapyCategory =
+          rawCat === 'long' ? 'long' : rawCat === 'short' ? 'short' : duration_minutes >= 30 ? 'long' : 'short';
+        const category = enforceDurationCategory(duration_minutes, parsedCategory);
         const rawPerf = (parts[2] ?? '').toLowerCase();
         const performed_by: PerformedBy =
           rawPerf === 'doctor_supervision' || rawPerf.includes('supervis')
@@ -1370,13 +1384,24 @@ export function AdminView({
                 Category
               </label>
               <select
-                value={thCat}
-                onChange={(e) => setThCat(e.target.value as TherapyCategory)}
+                value={(Number(thDur) || 0) >= 30 ? 'long' : thCat}
+                onChange={(e) =>
+                  setThCat(
+                    enforceDurationCategory(Number(thDur) || 0, e.target.value as TherapyCategory)
+                  )
+                }
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"
               >
                 <option value="long">Long Therapy</option>
-                <option value="short">Short Therapy</option>
+                <option value="short" disabled={(Number(thDur) || 0) >= 30}>
+                  Short Therapy{(Number(thDur) || 0) >= 30 ? ' (Locked: 30+ min = Long)' : ''}
+                </option>
               </select>
+              {(Number(thDur) || 0) >= 30 && (
+                <p className="text-[10px] font-semibold text-teal-700 mt-1">
+                  30+ mins = Auto Long Therapy (Short disabled)
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1398,7 +1423,7 @@ export function AdminView({
           <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
             <RotaryDurationDial
               value={Number(thDur) || 20}
-              onChange={(mins) => setThDur(String(mins))}
+              onChange={(mins) => handleThDurationChange(String(mins))}
               label="Individual Therapy Duration (min)"
             />
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
@@ -1411,7 +1436,7 @@ export function AdminView({
                 max={240}
                 required
                 value={thDur}
-                onChange={(e) => setThDur(e.target.value)}
+                onChange={(e) => handleThDurationChange(e.target.value)}
                 className="w-24 h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 tabular-nums text-center"
               />
             </div>

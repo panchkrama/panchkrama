@@ -15,6 +15,13 @@ export function formatTherapyCategoryLabel(category: TherapyCategory): string {
   return category === 'long' ? 'Long Therapy' : 'Short Therapy';
 }
 
+export function enforceDurationCategory(
+  durationMinutes: number,
+  category: TherapyCategory
+): TherapyCategory {
+  return durationMinutes >= 30 ? 'long' : category;
+}
+
 export function formatPerformedByLabel(performedBy: PerformedBy): string {
   if (performedBy === 'doctor') return 'Doctor Only';
   if (performedBy === 'doctor_supervision') return 'Doctor Supervision';

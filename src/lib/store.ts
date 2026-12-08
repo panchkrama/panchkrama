@@ -15,6 +15,7 @@ import {
   AuditLog,
   ChatMessage,
   DoOrder,
+  enforceDurationCategory,
   GalleryPhoto,
   Gender,
   GlobalTherapyCatalogItem,
@@ -781,12 +782,18 @@ export async function deleteGalleryPhoto(photoId: string) {
 }
 
 export async function upsertTherapy(therapy: Omit<TherapyMaster, 'id'> & { id?: string }) {
+  const durationMinutes = Math.max(5, therapy.duration_minutes);
+  const payload = {
+    ...therapy,
+    duration_minutes: durationMinutes,
+    category: enforceDurationCategory(durationMinutes, therapy.category),
+  };
   const client = getSupabaseClient();
   if (therapy.id) {
-    const { error } = await client.from('therapies_master').update(therapy).eq('id', therapy.id);
+    const { error } = await client.from('therapies_master').update(payload).eq('id', therapy.id);
     if (error) throw new Error(error.message);
   } else {
-    const { error } = await client.from('therapies_master').insert({ id: uuid(), ...therapy });
+    const { error } = await client.from('therapies_master').insert({ id: uuid(), ...payload });
     if (error) throw new Error(error.message);
   }
 }
@@ -816,11 +823,16 @@ export async function bulkImportTherapies(
   hospitalId: string,
   rows: Omit<TherapyMaster, 'id' | 'hospital_id'>[]
 ) {
-  const toInsert: TherapyMaster[] = rows.map((r) => ({
-    id: uuid(),
-    hospital_id: hospitalId,
-    ...r,
-  }));
+  const toInsert: TherapyMaster[] = rows.map((r) => {
+    const durationMinutes = Math.max(5, r.duration_minutes);
+    return {
+      id: uuid(),
+      hospital_id: hospitalId,
+      ...r,
+      duration_minutes: durationMinutes,
+      category: enforceDurationCategory(durationMinutes, r.category),
+    };
+  });
   const client = getSupabaseClient();
   const { error } = await client.from('therapies_master').insert(toInsert);
   if (error) throw new Error(error.message);
@@ -912,12 +924,13 @@ export async function saveGlobalTherapyAndSyncAllHospitals(input: {
   const client = getSupabaseClient();
   await ensureGlobalCatalogSeeded();
 
+  const durationMinutes = Math.max(5, input.duration_minutes);
   const cleanPayload = {
     sr_no: input.sr_no,
     name: input.name.trim(),
-    category: input.category,
+    category: enforceDurationCategory(durationMinutes, input.category),
     performed_by: input.performed_by,
-    duration_minutes: Math.max(5, input.duration_minutes),
+    duration_minutes: durationMinutes,
     rate: Math.max(0, input.rate),
     is_active: input.is_active,
     image_url: input.image_url?.trim() ?? '',

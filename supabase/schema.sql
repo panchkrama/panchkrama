@@ -230,19 +230,29 @@ ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'doct
 
 ALTER TABLE therapies_master DROP CONSTRAINT IF EXISTS therapies_master_category_check;
 ALTER TABLE therapies_master DROP CONSTRAINT IF EXISTS therapies_master_performed_by_check;
+ALTER TABLE therapies_master DROP CONSTRAINT IF EXISTS therapies_master_duration_long_check;
 UPDATE therapies_master
-SET category = CASE WHEN duration_minutes >= 40 THEN 'long' ELSE 'short' END
+SET category = 'long'
+WHERE duration_minutes >= 30 AND category <> 'long';
+UPDATE therapies_master
+SET category = CASE WHEN duration_minutes >= 30 THEN 'long' ELSE 'short' END
 WHERE category = 'doctor_procedure';
 ALTER TABLE therapies_master ADD CONSTRAINT therapies_master_category_check CHECK (category IN ('long', 'short'));
 ALTER TABLE therapies_master ADD CONSTRAINT therapies_master_performed_by_check CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision'));
+ALTER TABLE therapies_master ADD CONSTRAINT therapies_master_duration_long_check CHECK (duration_minutes < 30 OR category = 'long');
 
 ALTER TABLE global_therapies_catalog DROP CONSTRAINT IF EXISTS global_therapies_catalog_category_check;
 ALTER TABLE global_therapies_catalog DROP CONSTRAINT IF EXISTS global_therapies_catalog_performed_by_check;
+ALTER TABLE global_therapies_catalog DROP CONSTRAINT IF EXISTS global_therapies_catalog_duration_long_check;
 UPDATE global_therapies_catalog
-SET category = CASE WHEN duration_minutes >= 40 THEN 'long' ELSE 'short' END
+SET category = 'long'
+WHERE duration_minutes >= 30 AND category <> 'long';
+UPDATE global_therapies_catalog
+SET category = CASE WHEN duration_minutes >= 30 THEN 'long' ELSE 'short' END
 WHERE category = 'doctor_procedure';
 ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_category_check CHECK (category IN ('long', 'short'));
 ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_performed_by_check CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision'));
+ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_duration_long_check CHECK (duration_minutes < 30 OR category = 'long');
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
