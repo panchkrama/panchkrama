@@ -145,7 +145,8 @@ export interface PatientReferral {
   age: number;
   gender: Gender;
   patient_mobile: string;
-  doctor_id: string;
+  doctor_id: string | null;
+  created_by_user_id?: string | null;
   therapy_id: string;
   total_days: number;
   quota_month: string; // YYYY-MM

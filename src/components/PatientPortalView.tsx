@@ -69,7 +69,7 @@ export function PatientPortalView({
   );
 
   const primaryRef = myReferrals[0];
-  const primaryDoctor = primaryRef ? userMap.get(primaryRef.doctor_id) : undefined;
+  const primaryDoctor = primaryRef?.doctor_id ? userMap.get(primaryRef.doctor_id) : undefined;
   const primaryHospital = primaryRef
     ? hospitalMap.get(primaryRef.hospital_id)
     : hospitalMap.get(patient.hospitalId);
@@ -182,7 +182,7 @@ export function PatientPortalView({
           <div className="space-y-4">
             {myReferrals.map((ref) => {
               const th = therapyMap.get(ref.therapy_id);
-              const doc = userMap.get(ref.doctor_id);
+              const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
               const thumbUrl = getTherapyThumbnailUrl(th?.name ?? '', th?.image_url);
               const blueprint = getTherapyBlueprint(th?.name ?? '', th);
               const sessions = snapshot.sessions

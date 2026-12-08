@@ -39,8 +39,8 @@ CREATE INDEX IF NOT EXISTS idx_users_hospital_role ON users(hospital_id, role, i
 CREATE TABLE IF NOT EXISTS system_settings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   hospital_id UUID NOT NULL UNIQUE REFERENCES hospitals(id) ON DELETE CASCADE,
-  active_male_therapists INTEGER NOT NULL DEFAULT 1 CHECK (active_male_therapists >= 0),
-  active_female_therapists INTEGER NOT NULL DEFAULT 1 CHECK (active_female_therapists >= 0),
+  active_male_therapists INTEGER NOT NULL DEFAULT 0 CHECK (active_male_therapists >= 0),
+  active_female_therapists INTEGER NOT NULL DEFAULT 0 CHECK (active_female_therapists >= 0),
   working_days_per_month INTEGER NOT NULL DEFAULT 24 CHECK (working_days_per_month BETWEEN 1 AND 31),
   long_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (long_per_therapist_per_day >= 1),
   short_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (short_per_therapist_per_day >= 1),
@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS patient_referrals (
   age INTEGER NOT NULL CHECK (age >= 0 AND age <= 125),
   gender TEXT NOT NULL CHECK (gender IN ('male', 'female')),
   patient_mobile TEXT NOT NULL DEFAULT '',
-  doctor_id UUID NOT NULL REFERENCES users(id),
+  doctor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   therapy_id UUID NOT NULL REFERENCES therapies_master(id),
   total_days INTEGER NOT NULL DEFAULT 1 CHECK (total_days >= 1),
   quota_month TEXT NOT NULL, -- YYYY-MM
@@ -115,7 +116,7 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   referral_id UUID NOT NULL REFERENCES patient_referrals(id) ON DELETE CASCADE,
   day_number INTEGER NOT NULL CHECK (day_number >= 1),
   scheduled_date DATE NOT NULL,
-  performed_by_user_id UUID REFERENCES users(id),
+  performed_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'absent', 'cancelled')),
   slot_time TEXT DEFAULT '',
   daily_fee_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
@@ -270,6 +271,25 @@ UPDATE global_therapies_catalog
 SET duration_minutes = 15
 WHERE category = 'short' AND duration_minutes <> 15;
 
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE patient_referrals ALTER COLUMN doctor_id DROP NOT NULL;
+ALTER TABLE patient_referrals DROP CONSTRAINT IF EXISTS patient_referrals_doctor_id_fkey;
+ALTER TABLE patient_referrals ADD CONSTRAINT patient_referrals_doctor_id_fkey FOREIGN KEY (doctor_id) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE therapy_sessions DROP CONSTRAINT IF EXISTS therapy_sessions_performed_by_user_id_fkey;
+ALTER TABLE therapy_sessions ADD CONSTRAINT therapy_sessions_performed_by_user_id_fkey FOREIGN KEY (performed_by_user_id) REFERENCES users(id) ON DELETE SET NULL;
+
+UPDATE system_settings ss
+SET
+  active_male_therapists = COALESCE((
+    SELECT COUNT(*) FROM users u
+    WHERE u.hospital_id = ss.hospital_id AND u.role = 'therapist' AND u.is_active = true AND u.gender = 'male'
+  ), 0),
+  active_female_therapists = COALESCE((
+    SELECT COUNT(*) FROM users u
+    WHERE u.hospital_id = ss.hospital_id AND u.role = 'therapist' AND u.is_active = true AND u.gender = 'female'
+  ), 0);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
 
@@ -277,7 +297,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id
 CREATE TABLE IF NOT EXISTS audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
-  actor_user_id UUID REFERENCES users(id),
+  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   actor_name TEXT NOT NULL,
   entity_type TEXT NOT NULL,
   entity_id TEXT NOT NULL,
@@ -285,6 +305,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   reason TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS audit_logs_actor_user_id_fkey;
+ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_user_id_fkey FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL;
 
 -- 9. PANCHAKARMA PHOTO GALLERY (Public Landing Showcase)
 CREATE TABLE IF NOT EXISTS gallery_photos (

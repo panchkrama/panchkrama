@@ -104,14 +104,15 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
       { name: string; patients: number; sessions: number; revenue: number }
     >();
     for (const r of periodReferrals) {
-      const doc = userMap.get(r.doctor_id);
-      const prev = map.get(r.doctor_id) ?? {
+      const docKey = r.doctor_id ?? '__unassigned__';
+      const doc = r.doctor_id ? userMap.get(r.doctor_id) : undefined;
+      const prev = map.get(docKey) ?? {
         name: doc?.name ?? 'Doctor',
         patients: 0,
         sessions: 0,
         revenue: 0,
       };
-      map.set(r.doctor_id, {
+      map.set(docKey, {
         name: prev.name,
         patients: prev.patients + 1,
         sessions: prev.sessions + r.total_days,
@@ -344,7 +345,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
             <div className="divide-y divide-slate-100">
               {searchResults.map((r) => {
                 const th = therapyMap.get(r.therapy_id);
-                const doc = userMap.get(r.doctor_id);
+                const doc = r.doctor_id ? userMap.get(r.doctor_id) : undefined;
                 return (
                   <div key={r.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">

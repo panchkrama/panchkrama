@@ -86,18 +86,78 @@ export function isHolidayOrSunday(
   return { blocked: false };
 }
 
+export interface MonthlyWorkingDaysSummary {
+  monthKey: string;
+  totalDaysInMonth: number;
+  sundaysCount: number;
+  gazettedHolidaysCount: number;
+  workingDays: number;
+}
+
+export function computeMonthlyWorkingDays(
+  monthKey: string,
+  hospitalId: string,
+  holidays: Holiday[]
+): MonthlyWorkingDaysSummary {
+  const [y, m] = monthKey.split('-').map(Number);
+  const totalDaysInMonth = new Date(y, m, 0).getDate();
+  const hospHolidayDates = new Set(
+    holidays
+      .filter((h) => h.hospital_id === hospitalId && h.holiday_date.startsWith(monthKey))
+      .map((h) => h.holiday_date)
+  );
+  let sundaysCount = 0;
+  let gazettedHolidaysCount = 0;
+  for (let day = 1; day <= totalDaysInMonth; day++) {
+    const dt = new Date(y, m - 1, day);
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (dt.getDay() === 0) {
+      sundaysCount++;
+    } else if (hospHolidayDates.has(iso)) {
+      gazettedHolidaysCount++;
+    }
+  }
+  return {
+    monthKey,
+    totalDaysInMonth,
+    sundaysCount,
+    gazettedHolidaysCount,
+    workingDays: Math.max(0, totalDaysInMonth - sundaysCount - gazettedHolidaysCount),
+  };
+}
+
+export function getAddedTherapistCounts(
+  users: User[],
+  hospitalId: string
+): { male: number; female: number; total: number } {
+  let male = 0;
+  let female = 0;
+  for (const u of users) {
+    if (u.hospital_id !== hospitalId || u.role !== 'therapist' || !u.is_active) continue;
+    if (u.gender === 'male') male++;
+    else if (u.gender === 'female') female++;
+  }
+  return { male, female, total: male + female };
+}
+
 export function getDailyPoolCapacity(
   settings: SystemSettings | undefined,
   gender: Gender,
-  category: 'long' | 'short'
+  category: 'long' | 'short',
+  users?: User[],
+  hospitalId?: string
 ): number {
-  if (!settings) return 0;
   const therapists =
-    gender === 'male' ? settings.active_male_therapists : settings.active_female_therapists;
+    users && hospitalId
+      ? getAddedTherapistCounts(users, hospitalId)[gender]
+      : gender === 'male'
+        ? settings?.active_male_therapists ?? 0
+        : settings?.active_female_therapists ?? 0;
+  if (therapists <= 0) return 0;
   const perTherapist =
     category === 'long'
-      ? settings.long_per_therapist_per_day
-      : settings.short_per_therapist_per_day;
+      ? Math.max(5, settings?.long_per_therapist_per_day ?? 5)
+      : Math.max(5, settings?.short_per_therapist_per_day ?? 5);
   return Math.max(0, therapists * perTherapist);
 }
 
@@ -108,14 +168,15 @@ export function computeDoctorQuota(
   settings: SystemSettings | undefined,
   users: User[],
   referrals: PatientReferral[],
-  therapies: TherapyMaster[]
+  therapies: TherapyMaster[],
+  holidays: Holiday[] = []
 ): DoctorQuotaSummary {
   const doctor = users.find((u) => u.id === doctorId);
   const activeDoctors = users.filter(
     (u) => u.hospital_id === hospitalId && u.role === 'doctor' && u.is_active
   );
   const activeDoctorsCount = Math.max(1, activeDoctors.length);
-  const workingDays = settings?.working_days_per_month ?? 24;
+  const workingDays = computeMonthlyWorkingDays(monthKey, hospitalId, holidays).workingDays;
 
   const therapyMap = new Map(therapies.map((t) => [t.id, t]));
   const hospitalMonthReferrals = referrals.filter(
@@ -126,7 +187,7 @@ export function computeDoctorQuota(
   );
 
   const buildPool = (gender: Gender, category: 'long' | 'short'): PoolQuota => {
-    const dailyCap = getDailyPoolCapacity(settings, gender, category);
+    const dailyCap = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
     const totalCapacity = dailyCap * workingDays;
     const perDoctorQuota = Math.floor(totalCapacity / activeDoctorsCount);
 
@@ -218,6 +279,7 @@ export function computeConsecutiveWorkingDates(params: {
   sessions: TherapySession[];
   referrals: PatientReferral[];
   therapies: TherapyMaster[];
+  users?: User[];
 }): { dates: string[]; skippedNotes: string[] } {
   const {
     startDateISO,
@@ -231,6 +293,7 @@ export function computeConsecutiveWorkingDates(params: {
     sessions,
     referrals,
     therapies,
+    users,
   } = params;
 
   const dates: string[] = [];
@@ -250,7 +313,7 @@ export function computeConsecutiveWorkingDates(params: {
     }
 
     if (performedBy !== 'doctor' && (category === 'long' || category === 'short')) {
-      const cap = getDailyPoolCapacity(settings, gender, category);
+      const cap = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
       const booked = getBookedSlotCountForDate(
         cursor,
         hospitalId,
@@ -288,8 +351,9 @@ export function findEarliestAvailableDateInMonth(params: {
   sessions: TherapySession[];
   referrals: PatientReferral[];
   therapies: TherapyMaster[];
+  users?: User[];
 }): string {
-  const { monthKey, hospitalId, gender, category, holidays, settings, sessions, referrals, therapies } = params;
+  const { monthKey, hospitalId, gender, category, holidays, settings, sessions, referrals, therapies, users } = params;
   const firstDay = `${monthKey}-01`;
   const today = getTodayISO();
   const start = firstDay < today ? today : firstDay;
@@ -305,6 +369,7 @@ export function findEarliestAvailableDateInMonth(params: {
     sessions,
     referrals,
     therapies,
+    users,
   });
   return res.dates[0] ?? firstDay;
 }
@@ -525,9 +590,7 @@ export function computeHospitalDailyWorkload(params: {
   const activeTherapistUsers = users.filter(
     (u) => u.hospital_id === hospitalId && u.role === 'therapist' && u.is_active
   ).length;
-  const settingsTherapists =
-    (settings?.active_male_therapists ?? 0) + (settings?.active_female_therapists ?? 0);
-  const activeTherapistsCount = Math.max(1, activeTherapistUsers || settingsTherapists || 1);
+  const activeTherapistsCount = activeTherapistUsers;
 
   const perDayLong = Math.max(
     THERAPIST_MIN_LONG_PER_DAY,
@@ -601,6 +664,7 @@ export function computeAvailableStartSlots(params: {
   sessions: TherapySession[];
   referrals: PatientReferral[];
   therapies: TherapyMaster[];
+  users?: User[];
 }): AvailableTimeSlot[] {
   const {
     dates,
@@ -615,15 +679,18 @@ export function computeAvailableStartSlots(params: {
     sessions,
     referrals,
     therapies,
+    users,
   } = params;
 
   if (dates.length === 0) return [];
 
   const stationCount = Math.max(
     0,
-    gender === 'male'
-      ? settings?.active_male_therapists ?? 1
-      : settings?.active_female_therapists ?? 1
+    users
+      ? getAddedTherapistCounts(users, hospitalId)[gender]
+      : gender === 'male'
+        ? settings?.active_male_therapists ?? 0
+        : settings?.active_female_therapists ?? 0
   );
   if (stationCount === 0) return [];
 
@@ -756,6 +823,7 @@ export function findCompanionSlot(params: {
   sessions: TherapySession[];
   referrals: PatientReferral[];
   therapies: TherapyMaster[];
+  users?: User[];
 }): AvailableTimeSlot | null {
   const { primarySlotValue, primaryDates, secondaryDates, secondaryDuration, ...rest } = params;
   if (secondaryDates.length === 0) return null;
@@ -813,6 +881,7 @@ export function computeUpcomingDaysSpace(params: {
   sessions: TherapySession[];
   referrals: PatientReferral[];
   therapies: TherapyMaster[];
+  users?: User[];
 }): DaySpaceSummary[] {
   const {
     fromDateISO,
@@ -825,16 +894,19 @@ export function computeUpcomingDaysSpace(params: {
     sessions,
     referrals,
     therapies,
+    users,
   } = params;
 
   const refMap = new Map(referrals.map((r) => [r.id, r]));
   const thMap = new Map(therapies.map((t) => [t.id, t]));
-  const capacity = getDailyPoolCapacity(settings, gender, category);
+  const capacity = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
   const poolTherapists = Math.max(
-    1,
-    gender === 'male'
-      ? settings?.active_male_therapists ?? 1
-      : settings?.active_female_therapists ?? 1
+    0,
+    users
+      ? getAddedTherapistCounts(users, hospitalId)[gender]
+      : gender === 'male'
+        ? settings?.active_male_therapists ?? 0
+        : settings?.active_female_therapists ?? 0
   );
   const targetMinutes = poolTherapists * THERAPIST_TARGET_MINUTES_PER_DAY;
 

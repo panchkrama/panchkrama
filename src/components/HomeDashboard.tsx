@@ -101,10 +101,34 @@ export function HomeDashboard({
     ? snapshot.settings.find((s) => s.hospital_id === scopedHospitalId)
     : undefined;
 
-  const maleLongDaily = getDailyPoolCapacity(activeSettings, 'male', 'long');
-  const maleShortDaily = getDailyPoolCapacity(activeSettings, 'male', 'short');
-  const femaleLongDaily = getDailyPoolCapacity(activeSettings, 'female', 'long');
-  const femaleShortDaily = getDailyPoolCapacity(activeSettings, 'female', 'short');
+  const maleLongDaily = getDailyPoolCapacity(
+    activeSettings,
+    'male',
+    'long',
+    snapshot.users,
+    scopedHospitalId
+  );
+  const maleShortDaily = getDailyPoolCapacity(
+    activeSettings,
+    'male',
+    'short',
+    snapshot.users,
+    scopedHospitalId
+  );
+  const femaleLongDaily = getDailyPoolCapacity(
+    activeSettings,
+    'female',
+    'long',
+    snapshot.users,
+    scopedHospitalId
+  );
+  const femaleShortDaily = getDailyPoolCapacity(
+    activeSettings,
+    'female',
+    'short',
+    snapshot.users,
+    scopedHospitalId
+  );
 
   const doctorQuota =
     user.role === 'doctor'
@@ -115,7 +139,8 @@ export function HomeDashboard({
           snapshot.settings.find((s) => s.hospital_id === user.hospital_id),
           snapshot.users,
           snapshot.referrals,
-          snapshot.therapies
+          snapshot.therapies,
+          snapshot.holidays
         )
       : null;
 

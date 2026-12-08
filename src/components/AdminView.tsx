@@ -2,9 +2,13 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
+  Calendar,
   CalendarOff,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   FileSpreadsheet,
   History,
   ImagePlus,
@@ -19,20 +23,26 @@ import {
 } from 'lucide-react';
 import {
   computeDoctorQuota,
+  computeMonthlyWorkingDays,
   formatDisplayDate,
   formatMonthLabel,
   formatTime12h,
+  getAddedTherapistCounts,
   getHospitalHoursForMonth,
   getMonthKey,
+  getNextMonthKey,
+  getPreviousMonthKey,
   getTodayISO,
 } from '@/lib/engine';
 import { getTherapyBlueprint } from '@/lib/panchakarma-items';
 import {
   addGalleryPhoto,
   addHoliday,
+  batchUpsertHolidays,
   bulkImportTherapies,
   deleteGalleryPhoto,
   deleteHoliday,
+  deleteStaffUser,
   saveStaffUser,
   syncTherapyDefaultsToActiveReferrals,
   updateHospitalProfile,
@@ -91,9 +101,6 @@ export function AdminView({
   const [hospName, setHospName] = useState(hospital?.name ?? '');
   const [hospDistrict, setHospDistrict] = useState(hospital?.district ?? '');
   const [hospAddress, setHospAddress] = useState(hospital?.address ?? '');
-  const [maleTh, setMaleTh] = useState(String(settings?.active_male_therapists ?? 1));
-  const [femaleTh, setFemaleTh] = useState(String(settings?.active_female_therapists ?? 1));
-  const [workDays, setWorkDays] = useState(String(settings?.working_days_per_month ?? 24));
   const [longPerDay, setLongPerDay] = useState(String(settings?.long_per_therapist_per_day ?? 5));
   const [shortPerDay, setShortPerDay] = useState(String(settings?.short_per_therapist_per_day ?? 5));
 
@@ -131,6 +138,14 @@ export function AdminView({
   // Holiday State
   const [holDate, setHolDate] = useState('');
   const [holName, setHolName] = useState('');
+  const [holCalMonth, setHolCalMonth] = useState(currentMonth);
+  const [calSelectedDates, setCalSelectedDates] = useState<string[]>([]);
+  const [calOccasion, setCalOccasion] = useState('Gazetted Hospital Holiday');
+  const [calSaving, setCalSaving] = useState(false);
+
+  // Staff Delete State
+  const [deletingStaffTarget, setDeletingStaffTarget] = useState<User | null>(null);
+  const [staffDeleting, setStaffDeleting] = useState(false);
 
   // Gallery State
   const [galTitle, setGalTitle] = useState('');
@@ -218,6 +233,41 @@ export function AdminView({
     [hospitalStaff]
   );
 
+  const addedTherapistCounts = useMemo(
+    () => getAddedTherapistCounts(snapshot.users, hospitalId),
+    [snapshot.users, hospitalId]
+  );
+
+  const calWorkingSummary = useMemo(
+    () => computeMonthlyWorkingDays(holCalMonth, hospitalId, snapshot.holidays),
+    [holCalMonth, hospitalId, snapshot.holidays]
+  );
+
+  const calSavedHolidayMap = useMemo(() => {
+    const map = new Map<string, (typeof hospitalHolidays)[number]>();
+    for (const h of hospitalHolidays) {
+      if (h.holiday_date.startsWith(holCalMonth)) {
+        map.set(h.holiday_date, h);
+      }
+    }
+    return map;
+  }, [hospitalHolidays, holCalMonth]);
+
+  const calMonthCells = useMemo(() => {
+    const [yStr, mStr] = holCalMonth.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    const firstDow = new Date(year, month - 1, 1).getDay();
+    const totalDays = new Date(year, month, 0).getDate();
+    const cells: { iso: string; day: number; isSunday: boolean }[] = [];
+    for (let d = 1; d <= totalDays; d++) {
+      const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isSunday = new Date(year, month - 1, d).getDay() === 0;
+      cells.push({ iso, day: d, isSunday });
+    }
+    return { firstDow, cells };
+  }, [holCalMonth]);
+
   function handleTimingMonthChange(nextM: string) {
     setTimingMonth(nextM);
     const hrs = getHospitalHoursForMonth(hospitalId, nextM, snapshot.hospitalTimings);
@@ -256,16 +306,16 @@ export function AdminView({
       await updateSystemSettings(
         hospitalId,
         {
-          active_male_therapists: Math.max(0, Number(maleTh) || 0),
-          active_female_therapists: Math.max(0, Number(femaleTh) || 0),
-          working_days_per_month: Math.max(1, Number(workDays) || 24),
+          active_male_therapists: addedTherapistCounts.male,
+          active_female_therapists: addedTherapistCounts.female,
+          working_days_per_month: calWorkingSummary.workingDays,
           long_per_therapist_per_day: Math.max(5, Number(longPerDay) || 5),
           short_per_therapist_per_day: Math.max(5, Number(shortPerDay) || 5),
         },
         user
       );
       await onRefresh();
-      showToast('ok', 'Hospital profile & dynamic capacity rules saved to Supabase.');
+      showToast('ok', 'Hospital profile & therapist-synced capacity rules saved.');
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Save failed');
     }
@@ -406,9 +456,61 @@ export function AdminView({
       setHolDate('');
       setHolName('');
       await onRefresh();
-      showToast('ok', 'Holiday added to hospital calendar.');
+      showToast('ok', 'Holiday added and working days recalculated.');
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Could not add holiday');
+    }
+  }
+
+  function toggleCalendarDateSelection(iso: string) {
+    setCalSelectedDates((prev) =>
+      prev.includes(iso) ? prev.filter((d) => d !== iso) : [...prev, iso].sort()
+    );
+  }
+
+  async function handleBatchAddCalendarHolidays() {
+    if (calSelectedDates.length === 0) return;
+    setCalSaving(true);
+    try {
+      const occasion = calOccasion.trim() || 'Gazetted Hospital Holiday';
+      await batchUpsertHolidays(
+        hospitalId,
+        calSelectedDates.map((d) => ({ holidayDate: d, occasionName: occasion })),
+        user
+      );
+      const count = calSelectedDates.length;
+      setCalSelectedDates([]);
+      await onRefresh();
+      showToast(
+        'ok',
+        `${count} Gazetted Holiday${count > 1 ? 's' : ''} saved & working days auto-recalculated.`
+      );
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Could not save calendar holidays');
+    } finally {
+      setCalSaving(false);
+    }
+  }
+
+  async function handleConfirmDeleteStaff() {
+    if (!deletingStaffTarget) return;
+    setStaffDeleting(true);
+    try {
+      await deleteStaffUser({
+        staffId: deletingStaffTarget.id,
+        staffName: deletingStaffTarget.name,
+        staffRole: deletingStaffTarget.role,
+        hospitalId,
+        actor: user,
+      });
+      const removedName = deletingStaffTarget.name;
+      setDeletingStaffTarget(null);
+      await onRefresh();
+      showToast('ok', `${removedName} deleted & hospital therapy capacity recalculated.`);
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Could not delete staff member');
+    } finally {
+      setStaffDeleting(false);
     }
   }
 
@@ -577,10 +679,10 @@ export function AdminView({
 
   const effectiveLongPerDay = Math.max(5, Number(longPerDay) || 5);
   const effectiveShortPerDay = Math.max(5, Number(shortPerDay) || 5);
-  const mCap = (Number(maleTh) || 0) * effectiveLongPerDay * (Number(workDays) || 24);
-  const fCap = (Number(femaleTh) || 0) * effectiveLongPerDay * (Number(workDays) || 24);
-  const mShortCap = (Number(maleTh) || 0) * effectiveShortPerDay * (Number(workDays) || 24);
-  const fShortCap = (Number(femaleTh) || 0) * effectiveShortPerDay * (Number(workDays) || 24);
+  const mCap = addedTherapistCounts.male * effectiveLongPerDay * calWorkingSummary.workingDays;
+  const fCap = addedTherapistCounts.female * effectiveLongPerDay * calWorkingSummary.workingDays;
+  const mShortCap = addedTherapistCounts.male * effectiveShortPerDay * calWorkingSummary.workingDays;
+  const fShortCap = addedTherapistCounts.female * effectiveShortPerDay * calWorkingSummary.workingDays;
 
   return (
     <div className="space-y-4">
@@ -717,7 +819,8 @@ export function AdminView({
                     settings,
                     snapshot.users,
                     snapshot.referrals,
-                    snapshot.therapies
+                    snapshot.therapies,
+                    snapshot.holidays
                   );
                   return (
                     <div key={doc.id} className="p-2.5 text-xs space-y-1">
@@ -835,47 +938,64 @@ export function AdminView({
           </div>
 
           <div className="ios-card p-4 space-y-3">
-            <h3 className="text-[14px] font-bold text-slate-900">
-              Dynamic Therapist Capacity &amp; Auto-Quota Rules
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[14px] font-bold text-slate-900">
+                Dynamic Therapist Capacity &amp; Auto-Quota Rules
+              </h3>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  addedTherapistCounts.total > 0
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-rose-50 text-rose-800'
+                }`}
+              >
+                {addedTherapistCounts.total} Active Therapists
+              </span>
+            </div>
+
+            {addedTherapistCounts.total === 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 flex items-start gap-2.5 text-xs text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    0 Therapists Added — Hospital Capacity is Currently 0
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    जब तक Admin कम से कम 1 सक्रिय थेरेपिस्ट (Staff tab) ऐड नहीं करेगा, तब तक अस्पताल की थेरेपी क्षमता 0 रहेगी और Registration Nodal या Therapist कोई नया मरीज़ / थेरेपी शेड्यूल नहीं कर पाएगा।
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                <p className="text-[10px] font-semibold text-slate-500 uppercase">
                   Male Therapists
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={maleTh}
-                  onChange={(e) => setMaleTh(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
-                />
+                </p>
+                <p className="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {addedTherapistCounts.male}
+                </p>
+                <p className="text-[10px] text-slate-500">Auto from Staff</p>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                <p className="text-[10px] font-semibold text-slate-500 uppercase">
                   Female Therapists
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={femaleTh}
-                  onChange={(e) => setFemaleTh(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
-                />
+                </p>
+                <p className="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {addedTherapistCounts.female}
+                </p>
+                <p className="text-[10px] text-slate-500">Auto from Staff</p>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Working Days/Mo
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={workDays}
-                  onChange={(e) => setWorkDays(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
-                />
+              <div className="rounded-xl bg-teal-50/70 border border-teal-200 px-3 py-2">
+                <p className="text-[10px] font-semibold text-teal-800 uppercase">
+                  Working Days
+                </p>
+                <p className="text-lg font-extrabold text-teal-900 tabular-nums mt-0.5">
+                  {calWorkingSummary.workingDays}
+                </p>
+                <p className="text-[10px] text-teal-700 tabular-nums">
+                  {formatMonthLabel(holCalMonth)}
+                </p>
               </div>
             </div>
 
@@ -933,6 +1053,197 @@ export function AdminView({
             </button>
           </div>
         </form>
+
+        {/* Interactive Monthly Working Days & Gazetted Holiday Calendar inside Settings */}
+        <div className="ios-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[14px] font-bold text-slate-900 flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-teal-700" />
+                Monthly Working Days &amp; Gazetted Holidays
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Sundays auto-removed • Click dates to mark &amp; save as Gazetted Holidays (tap saved dates to remove)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2">
+            <button
+              type="button"
+              onClick={() => {
+                setHolCalMonth(getPreviousMonthKey(holCalMonth));
+                setCalSelectedDates([]);
+              }}
+              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+              aria-label="Previous Month"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="text-center">
+              <p className="text-xs font-extrabold text-slate-900">
+                {formatMonthLabel(holCalMonth)}
+              </p>
+              <p className="text-[11px] font-semibold text-teal-800 tabular-nums">
+                {calWorkingSummary.totalDaysInMonth} Days − {calWorkingSummary.sundaysCount} Sun −{' '}
+                {calWorkingSummary.gazettedHolidaysCount} Holidays ={' '}
+                <strong>{calWorkingSummary.workingDays} Working Days</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setHolCalMonth(getNextMonthKey(holCalMonth));
+                setCalSelectedDates([]);
+              }}
+              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+              aria-label="Next Month"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+              <div
+                key={d}
+                className={`text-[10px] font-bold py-1 ${
+                  idx === 0 ? 'text-rose-600' : 'text-slate-500'
+                }`}
+              >
+                {d}
+              </div>
+            ))}
+            {Array.from({ length: calMonthCells.firstDow }).map((_, i) => (
+              <div key={`empty-${i}`} />
+            ))}
+            {calMonthCells.cells.map((cell) => {
+              const savedHol = calSavedHolidayMap.get(cell.iso);
+              const isSelected = calSelectedDates.includes(cell.iso);
+
+              if (cell.isSunday) {
+                return (
+                  <div
+                    key={cell.iso}
+                    title="Sunday (Auto Off)"
+                    className="h-10 rounded-xl bg-rose-50/70 border border-rose-100 flex flex-col items-center justify-center text-[11px] font-bold text-rose-400 tabular-nums cursor-not-allowed"
+                  >
+                    <span>{cell.day}</span>
+                    <span className="text-[8px] font-semibold leading-none">Sun</span>
+                  </div>
+                );
+              }
+
+              if (savedHol) {
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    title={`Saved Holiday: ${savedHol.occasion_name} — Click to remove`}
+                    onClick={async () => {
+                      await deleteHoliday(savedHol.id, hospitalId, holCalMonth);
+                      await onRefresh();
+                      showToast(
+                        'ok',
+                        `Removed ${savedHol.occasion_name} (${formatDisplayDate(cell.iso)}).`
+                      );
+                    }}
+                    className="h-10 rounded-xl bg-amber-100 hover:bg-rose-100 border border-amber-300 hover:border-rose-300 flex flex-col items-center justify-center text-[11px] font-extrabold text-amber-950 hover:text-rose-900 tabular-nums transition-colors"
+                  >
+                    <span>{cell.day}</span>
+                    <span className="text-[8px] font-bold leading-none">Hol ×</span>
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() => toggleCalendarDateSelection(cell.iso)}
+                  className={`h-10 rounded-xl border flex flex-col items-center justify-center text-xs font-bold tabular-nums transition-colors ${
+                    isSelected
+                      ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <span>{cell.day}</span>
+                  {isSelected && <span className="text-[8px] leading-none">Mark</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {calSelectedDates.length > 0 && (
+            <div className="rounded-xl bg-teal-50 border border-teal-200 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-teal-950">
+                  {calSelectedDates.length} date{calSelectedDates.length > 1 ? 's' : ''} marked:{' '}
+                  <span className="font-semibold tabular-nums">
+                    {calSelectedDates.map((d) => d.slice(8)).join(', ')}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCalSelectedDates([])}
+                  className="text-[11px] font-bold text-slate-600 hover:text-slate-900"
+                >
+                  Clear
+                </button>
+              </div>
+              <input
+                type="text"
+                value={calOccasion}
+                onChange={(e) => setCalOccasion(e.target.value)}
+                placeholder="Holiday Name (e.g. Gazetted Holiday / Diwali)"
+                className="w-full h-9 px-3 rounded-lg bg-white border border-teal-200 text-xs font-semibold"
+              />
+              <button
+                type="button"
+                disabled={calSaving}
+                onClick={handleBatchAddCalendarHolidays}
+                className="w-full h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-bold"
+              >
+                {calSaving
+                  ? 'Saving Gazetted Holidays...'
+                  : `Add All (${calSelectedDates.length}) as Gazetted Holidays`}
+              </button>
+            </div>
+          )}
+
+          {Array.from(calSavedHolidayMap.values()).length > 0 && (
+            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+              <div className="px-3 py-1.5 bg-slate-50 text-[11px] font-bold text-slate-600">
+                Saved Holidays in {formatMonthLabel(holCalMonth)} (Click × to remove)
+              </div>
+              {Array.from(calSavedHolidayMap.values()).map((h) => (
+                <div
+                  key={h.id}
+                  className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-slate-900">{h.occasion_name}</span>{' '}
+                    <span className="text-slate-500 tabular-nums">
+                      ({formatDisplayDate(h.holiday_date)})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteHoliday(h.id, hospitalId, holCalMonth);
+                      await onRefresh();
+                      showToast('ok', `Removed holiday ${h.occasion_name}.`);
+                    }}
+                    className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                    title="Remove Holiday"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Admin Own Account PIN Update */}
         <form onSubmit={handleSaveOwnPin} className="ios-card p-4 space-y-3">
@@ -1052,6 +1363,16 @@ export function AdminView({
                   >
                     Edit
                   </button>
+                  {st.id !== user.id && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingStaffTarget(st)}
+                      className="h-8 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center"
+                      title={`Delete ${st.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -1118,8 +1439,9 @@ export function AdminView({
                   <button
                     type="button"
                     onClick={async () => {
-                      await deleteHoliday(h.id);
+                      await deleteHoliday(h.id, hospitalId, getMonthKey(h.holiday_date));
                       await onRefresh();
+                      showToast('ok', `Removed ${h.occasion_name} & recalculated working days.`);
                     }}
                     className="p-2 rounded-lg text-rose-600 hover:bg-rose-50"
                   >
@@ -1794,6 +2116,54 @@ export function AdminView({
               {pinSaving ? 'Saving PIN...' : 'Save Custom 4-Digit PIN'}
             </button>
           </form>
+        )}
+      </SheetModal>
+
+      {/* Delete Staff Confirmation Sheet */}
+      <SheetModal
+        open={Boolean(deletingStaffTarget)}
+        onClose={() => setDeletingStaffTarget(null)}
+        title={`Delete Staff Member • ${deletingStaffTarget?.name ?? ''}`}
+        subtitle={
+          deletingStaffTarget
+            ? `${deletingStaffTarget.role.toUpperCase()} • ${deletingStaffTarget.mobile}`
+            : ''
+        }
+      >
+        {deletingStaffTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-950 space-y-1.5">
+              <p className="font-bold flex items-center gap-1.5 text-rose-800">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Permanent Staff Account Deletion
+              </p>
+              <p>
+                Deleting <strong>{deletingStaffTarget.name}</strong> will permanently remove their login access.
+                {deletingStaffTarget.role === 'therapist' &&
+                  ' Hospital therapy capacity will immediately recalculate automatically (0 if no active therapists remain).'}
+              </p>
+              <p className="text-[11px] text-rose-800">
+                Past patient referrals and completed session logs remain safely preserved.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeletingStaffTarget(null)}
+                className="h-11 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={staffDeleting}
+                onClick={handleConfirmDeleteStaff}
+                className="h-11 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white font-bold text-xs"
+              >
+                {staffDeleting ? 'Deleting...' : 'Confirm Delete Staff'}
+              </button>
+            </div>
+          </div>
         )}
       </SheetModal>
 

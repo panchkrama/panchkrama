@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Calendar,
   CalendarPlus,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   Phone,
   Plus,
   Search,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -46,6 +48,7 @@ import {
   adminEditPastSession,
   closeReferralCourse,
   createReferral,
+  deletePatientReferral,
   markSessionAbsent,
   markSessionCompleted,
   planReferralSlots,
@@ -165,6 +168,17 @@ export function FloorPlannerView({
   const [editReceipt, setEditReceipt] = useState('');
   const [editReason, setEditReason] = useState('');
 
+  // Double-Check Delete Referral Sheet
+  const [deleteRefTarget, setDeleteRefTarget] = useState<{
+    referral: PatientReferral;
+    therapyName: string;
+    completedSessionsCount: number;
+    totalSessionsCount: number;
+    paidAmount: number;
+  } | null>(null);
+  const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
+  const [deleteRefBusy, setDeleteRefBusy] = useState(false);
+
   const therapyMap = useMemo(
     () => new Map(snapshot.therapies.map((t) => [t.id, t])),
     [snapshot.therapies]
@@ -199,6 +213,7 @@ export function FloorPlannerView({
       ),
     [snapshot.users, hospitalId]
   );
+  const hasActiveTherapist = activeTherapists.length > 0;
 
   const therapistTherapies = useMemo(
     () =>
@@ -291,6 +306,7 @@ export function FloorPlannerView({
       category: selectedRegTherapy.category,
       holidays: snapshot.holidays,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -405,6 +421,7 @@ export function FloorPlannerView({
       performedBy: th.performed_by,
       holidays: snapshot.holidays,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -418,6 +435,7 @@ export function FloorPlannerView({
       patientMobile: planningRef.patient_mobile,
       hospitalTimings: snapshot.hospitalTimings,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -439,6 +457,7 @@ export function FloorPlannerView({
       performedBy: selectedRegTherapy.performed_by,
       holidays: snapshot.holidays,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -451,6 +470,7 @@ export function FloorPlannerView({
       patientMobile: regMobile,
       hospitalTimings: snapshot.hospitalTimings,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -471,6 +491,7 @@ export function FloorPlannerView({
       performedBy: selectedRegTherapy2.performed_by,
       holidays: snapshot.holidays,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -518,7 +539,7 @@ export function FloorPlannerView({
     dates: string[],
     slotTime?: string
   ): WhatsAppDispatchPayload {
-    const doc = userMap.get(ref.doctor_id);
+    const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
     return {
       hospitalName: hospitalObj?.name ?? 'PanchKram AYUSH Hospital',
       patientName: ref.patient_name,
@@ -600,6 +621,12 @@ export function FloorPlannerView({
 
   async function handleTherapistRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!hasActiveTherapist) {
+      setRegError(
+        'जब तक Admin कम से कम 1 सक्रिय Therapist ऐड नहीं करेगा, तब तक नया मरीज़ या थेरेपी शेड्यूल नहीं की जा सकती।'
+      );
+      return;
+    }
     if (!selectedRegTherapy || !activeRegDoctorId) {
       setRegError('Doctor and Therapy are required.');
       return;
@@ -621,6 +648,7 @@ export function FloorPlannerView({
         gender: regGender,
         patient_mobile: regMobile,
         doctor_id: activeRegDoctorId,
+        created_by_user_id: user.id,
         therapy: selectedRegTherapy,
         total_days: totalDays,
         start_date: regStartDate,
@@ -655,6 +683,7 @@ export function FloorPlannerView({
           gender: regGender,
           patient_mobile: regMobile,
           doctor_id: activeRegDoctorId,
+          created_by_user_id: user.id,
           therapy: selectedRegTherapy2,
           total_days: totalDays,
           start_date: regStartDate,
@@ -834,6 +863,52 @@ export function FloorPlannerView({
     }
   }
 
+  function canDeleteReferral(ref: PatientReferral): boolean {
+    if (user.role === 'admin') return true;
+    if (!canRegisterPatients) return false;
+    if (ref.created_by_user_id === user.id) return true;
+    return snapshot.sessions.some(
+      (s) => s.referral_id === ref.id && s.performed_by_user_id === user.id
+    );
+  }
+
+  function openDeleteReferralConfirm(ref: PatientReferral) {
+    const th = therapyMap.get(ref.therapy_id);
+    const refSessions = snapshot.sessions.filter((s) => s.referral_id === ref.id);
+    const completedCount = refSessions.filter((s) => s.status === 'completed').length;
+    setDeleteRefTarget({
+      referral: ref,
+      therapyName: th?.name ?? 'Panchakarma Therapy',
+      completedSessionsCount: completedCount,
+      totalSessionsCount: refSessions.length,
+      paidAmount: ref.paid_fee,
+    });
+    setDeleteConfirmChecked(false);
+  }
+
+  async function handleConfirmDeleteReferral() {
+    if (!deleteRefTarget || !deleteConfirmChecked) return;
+    setDeleteRefBusy(true);
+    try {
+      await deletePatientReferral({
+        referralId: deleteRefTarget.referral.id,
+        patientName: deleteRefTarget.referral.patient_name,
+        therapyName: deleteRefTarget.therapyName,
+        hospitalId,
+        actor: user,
+      });
+      const removedName = deleteRefTarget.referral.patient_name;
+      setDeleteRefTarget(null);
+      setDeleteConfirmChecked(false);
+      await onRefresh();
+      showToast('ok', `Deleted ${removedName} and all related therapy & fee records.`);
+    } catch (err) {
+      showToast('warn', err instanceof Error ? err.message : 'Unable to delete patient');
+    } finally {
+      setDeleteRefBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       {toast && (
@@ -849,22 +924,38 @@ export function FloorPlannerView({
         </div>
       )}
 
+      {canRegisterPatients && !hasActiveTherapist && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950">
+          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold">
+              Patient Registration &amp; Scheduling Locked (0 Therapists Added)
+            </p>
+            <p className="text-[11px] text-amber-900 mt-0.5">
+              जब तक Admin कम से कम 1 सक्रिय Panchakarma Therapist ऐड नहीं करेगा, तब तक Registration Nodal या Therapist कोई भी नया मरीज़ / थेरेपी ऐड या शेड्यूल नहीं कर सकता।
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Dual Primary Actions for Panchakarma Therapist / Registration Nodal */}
       {canRegisterPatients && (
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
+            disabled={!hasActiveTherapist}
             onClick={() => {
               setAddTherapySearch('');
               setAddTherapyOpen(true);
             }}
-            className="h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
+            className="h-12 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>Add Therapy</span>
           </button>
           <button
             type="button"
+            disabled={!hasActiveTherapist}
             onClick={() => {
               if (!regTherapyId && therapistTherapies[0]) setRegTherapyId(therapistTherapies[0].id);
               if (!regDoctorId && activeDoctors[0]) setRegDoctorId(activeDoctors[0].id);
@@ -879,7 +970,7 @@ export function FloorPlannerView({
               setRegError('');
               setRegisterOpen(true);
             }}
-            className="h-12 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
+            className="h-12 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-colors px-3"
           >
             <CalendarPlus className="w-4 h-4 shrink-0" />
             <span>Add Patient</span>
@@ -1044,7 +1135,8 @@ export function FloorPlannerView({
                     settings,
                     snapshot.users,
                     snapshot.referrals,
-                    snapshot.therapies
+                    snapshot.therapies,
+                    snapshot.holidays
                   );
                   return (
                     <div key={doc.id} className="p-3 text-xs space-y-1">
@@ -1075,7 +1167,7 @@ export function FloorPlannerView({
           </p>
           {pendingPlanRefs.map((ref) => {
             const th = therapyMap.get(ref.therapy_id);
-            const doc = userMap.get(ref.doctor_id);
+            const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
             return (
               <div key={ref.id} className="ios-card p-4 border-l-4 border-l-amber-500 space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -1107,18 +1199,31 @@ export function FloorPlannerView({
                 </div>
 
                 {!isReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlanningRef(ref);
-                      setPlanStartDate(today);
-                      setPlanSlotTime('');
-                    }}
-                    className="w-full h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <CalendarPlus className="w-4 h-4" />
-                    Block {ref.total_days} Dates &amp; Pick Time Slot
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={!hasActiveTherapist}
+                      onClick={() => {
+                        setPlanningRef(ref);
+                        setPlanStartDate(today);
+                        setPlanSlotTime('');
+                      }}
+                      className="flex-1 h-11 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <CalendarPlus className="w-4 h-4" />
+                      Block {ref.total_days} Dates &amp; Pick Time Slot
+                    </button>
+                    {canDeleteReferral(ref) && (
+                      <button
+                        type="button"
+                        onClick={() => openDeleteReferralConfirm(ref)}
+                        className="h-11 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1"
+                        title="Delete Patient & Therapy"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -1154,17 +1259,30 @@ export function FloorPlannerView({
                     </span>
                   </div>
                   {!isReadOnly && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPlanningRef(ref);
-                        setPlanStartDate(today);
-                        setPlanSlotTime('');
-                      }}
-                      className="w-full h-10 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-                    >
-                      Re-plan Remaining Slots
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={!hasActiveTherapist}
+                        onClick={() => {
+                          setPlanningRef(ref);
+                          setPlanStartDate(today);
+                          setPlanSlotTime('');
+                        }}
+                        className="flex-1 h-10 rounded-xl bg-slate-900 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold"
+                      >
+                        Re-plan Remaining Slots
+                      </button>
+                      {canDeleteReferral(ref) && (
+                        <button
+                          type="button"
+                          onClick={() => openDeleteReferralConfirm(ref)}
+                          className="h-10 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center"
+                          title="Delete Patient & Therapy"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -1248,7 +1366,7 @@ export function FloorPlannerView({
             visibleSessions.map((ses) => {
               const ref = refMap.get(ses.referral_id)!;
               const th = therapyMap.get(ref.therapy_id)!;
-              const doc = userMap.get(ref.doctor_id);
+              const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
               const perfUser = ses.performed_by_user_id
                 ? userMap.get(ses.performed_by_user_id)
                 : null;
@@ -1431,6 +1549,17 @@ export function FloorPlannerView({
                           <PackageCheck className="w-3.5 h-3.5" />
                           Items &amp; Diet
                         </button>
+                        {canDeleteReferral(ref) && (
+                          <button
+                            type="button"
+                            onClick={() => openDeleteReferralConfirm(ref)}
+                            className="text-rose-600 hover:text-rose-700 font-bold inline-flex items-center gap-1"
+                            title="Delete Patient & Related Therapy Data"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1621,7 +1750,8 @@ export function FloorPlannerView({
                     settings,
                     snapshot.users,
                     snapshot.referrals,
-                    snapshot.therapies
+                    snapshot.therapies,
+                    snapshot.holidays
                   );
                   const pool = selectedRegTherapy
                     ? getRemainingPoolQuota(dq, regGender, selectedRegTherapy.category, selectedRegTherapy.performed_by)
@@ -2371,7 +2501,7 @@ export function FloorPlannerView({
             ) : (
               addTherapyMatchedReferrals.map((ref) => {
                 const th = therapyMap.get(ref.therapy_id);
-                const doc = userMap.get(ref.doctor_id);
+                const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
                 const refSessions = snapshot.sessions
                   .filter((s) => s.referral_id === ref.id && s.status !== 'cancelled')
                   .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
@@ -2457,7 +2587,7 @@ export function FloorPlannerView({
                           setRegAge(String(ref.age));
                           setRegGender(ref.gender);
                           setRegMobile(ref.patient_mobile);
-                          setRegDoctorId(ref.doctor_id);
+                          setRegDoctorId(ref.doctor_id ?? activeDoctors[0]?.id ?? '');
                           setRegStartDate(selectedDate || today);
                           setRegDays('1');
                           setRegSlotTime('');
@@ -2469,6 +2599,19 @@ export function FloorPlannerView({
                         <Plus className="w-3.5 h-3.5" />
                         + Add Therapy Sitting
                       </button>
+                      {canDeleteReferral(ref) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddTherapyOpen(false);
+                            openDeleteReferralConfirm(ref);
+                          }}
+                          className="h-9 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center justify-center"
+                          title="Delete Patient & Therapy"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -2476,6 +2619,86 @@ export function FloorPlannerView({
             )}
           </div>
         </div>
+      </SheetModal>
+
+      {/* Double-Check Delete Patient & Related Therapy Data Pop-Up */}
+      <SheetModal
+        open={Boolean(deleteRefTarget)}
+        onClose={() => setDeleteRefTarget(null)}
+        title={`Delete Patient & Therapy? • ${deleteRefTarget?.referral.patient_name ?? ''}`}
+        subtitle={
+          deleteRefTarget
+            ? `${deleteRefTarget.therapyName} • Mobile: ${deleteRefTarget.referral.patient_mobile}`
+            : ''
+        }
+      >
+        {deleteRefTarget && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-rose-50 border-2 border-rose-300 p-4 space-y-2 text-xs text-rose-950">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-extrabold text-sm text-rose-900">
+                    Double-Check Warning • स्थायी डिलीट चेतावनी
+                  </p>
+                  {deleteRefTarget.completedSessionsCount > 0 ||
+                  deleteRefTarget.paidAmount > 0 ? (
+                    <p className="font-semibold leading-relaxed">
+                      इस मरीज़ की पहले से{' '}
+                      <strong className="text-rose-800">
+                        {deleteRefTarget.completedSessionsCount} Completed Therapy Session(s)
+                      </strong>{' '}
+                      (कुल {deleteRefTarget.totalSessionsCount} स्लॉट्स) और{' '}
+                      <strong className="text-rose-800">
+                        ₹{deleteRefTarget.paidAmount} Payment
+                      </strong>{' '}
+                      दर्ज हो चुकी है। यदि आप इस मरीज़ को डिलीट करते हैं, तो{' '}
+                      <strong className="underline">
+                        इससे जुड़ा सारा थेरेपी रिकॉर्ड और पेमेंट डेटा भी हमेशा के लिए डिलीट हो जाएगा!
+                      </strong>
+                    </p>
+                  ) : (
+                    <p className="font-semibold leading-relaxed">
+                      इस मरीज़ ({deleteRefTarget.referral.patient_name}) को डिलीट करने पर इसकी{' '}
+                      <strong>{deleteRefTarget.totalSessionsCount} Scheduled Therapy Session(s)</strong>{' '}
+                      और संबंधित सारा डेटा भी स्थायी रूप से डिलीट हो जाएगा।
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs">
+              <input
+                type="checkbox"
+                checked={deleteConfirmChecked}
+                onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-rose-600"
+              />
+              <span className="font-semibold text-slate-800">
+                हाँ, मैं समझता/समझती हूँ कि इस मरीज़ और इससे जुड़े सभी थेरेपी डेटा स्थायी रूप से डिलीट हो जाएंगे। (Confirm permanent deletion)
+              </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteRefTarget(null)}
+                className="h-11 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+              >
+                Cancel • रद्द करें
+              </button>
+              <button
+                type="button"
+                disabled={!deleteConfirmChecked || deleteRefBusy}
+                onClick={handleConfirmDeleteReferral}
+                className="h-11 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs"
+              >
+                {deleteRefBusy ? 'Deleting...' : 'Delete Patient & Therapy Data'}
+              </button>
+            </div>
+          </div>
+        )}
       </SheetModal>
 
       {/* 1-Tap Instant WhatsApp Dispatch Modal */}

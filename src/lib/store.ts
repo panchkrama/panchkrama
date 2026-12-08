@@ -2,7 +2,9 @@ import {
   addDaysISO,
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
+  computeMonthlyWorkingDays,
   findEarliestAvailableDateInMonth,
+  getAddedTherapistCounts,
   getMonthKey,
   getNextMonthKey,
   getRemainingPoolQuota,
@@ -485,9 +487,10 @@ export async function createHospitalAndAdmin(input: {
   const settings: SystemSettings = {
     id: uuid(),
     hospital_id: hospitalId,
-    active_male_therapists: 1,
-    active_female_therapists: 1,
-    working_days_per_month: 24,
+    active_male_therapists: 0,
+    active_female_therapists: 0,
+    working_days_per_month: computeMonthlyWorkingDays(getMonthKey(getTodayISO()), hospitalId, [])
+      .workingDays,
     long_per_therapist_per_day: 5,
     short_per_therapist_per_day: 5,
   };
@@ -584,9 +587,10 @@ export async function createHospitalByAdmin(input: {
   const settings: SystemSettings = {
     id: uuid(),
     hospital_id: hospitalId,
-    active_male_therapists: 1,
-    active_female_therapists: 1,
-    working_days_per_month: 24,
+    active_male_therapists: 0,
+    active_female_therapists: 0,
+    working_days_per_month: computeMonthlyWorkingDays(getMonthKey(getTodayISO()), hospitalId, [])
+      .workingDays,
     long_per_therapist_per_day: 5,
     short_per_therapist_per_day: 5,
   };
@@ -748,6 +752,89 @@ export async function saveStaffUser(input: {
     });
     if (error) throw new Error(error.message);
   }
+  await syncHospitalTherapistCounts(input.hospital_id);
+}
+
+export async function syncHospitalTherapistCounts(hospitalId: string) {
+  const client = getSupabaseClient();
+  const { data: thRows } = await client
+    .from('users')
+    .select('gender')
+    .eq('hospital_id', hospitalId)
+    .eq('role', 'therapist')
+    .eq('is_active', true);
+
+  let male = 0;
+  let female = 0;
+  for (const row of (thRows ?? []) as { gender: string }[]) {
+    if (row.gender === 'male') male++;
+    else if (row.gender === 'female') female++;
+  }
+  await client
+    .from('system_settings')
+    .update({
+      active_male_therapists: male,
+      active_female_therapists: female,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('hospital_id', hospitalId);
+}
+
+export async function deleteStaffUser(input: {
+  staffId: string;
+  staffName: string;
+  staffRole: UserRole;
+  hospitalId: string;
+  actor: User;
+}) {
+  if (input.staffId === input.actor.id) {
+    throw new Error('You cannot delete your own active Admin account.');
+  }
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('users')
+    .delete()
+    .eq('id', input.staffId)
+    .eq('hospital_id', input.hospitalId);
+  if (error) throw new Error(error.message);
+
+  await syncHospitalTherapistCounts(input.hospitalId);
+
+  await client.from('audit_logs').insert({
+    hospital_id: input.hospitalId,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'user_delete',
+    entity_id: input.staffId,
+    action_summary: `Admin deleted staff member ${input.staffName} (${input.staffRole})`,
+    reason: 'Admin staff removal',
+  });
+}
+
+export async function deletePatientReferral(input: {
+  referralId: string;
+  patientName: string;
+  therapyName: string;
+  hospitalId: string;
+  actor: User;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('patient_referrals')
+    .delete()
+    .eq('id', input.referralId)
+    .eq('hospital_id', input.hospitalId);
+  if (error) throw new Error(error.message);
+
+  await client.from('audit_logs').insert({
+    hospital_id: input.hospitalId,
+    actor_user_id: input.actor.id,
+    actor_name: input.actor.name,
+    entity_type: 'patient_referral_delete',
+    entity_id: input.referralId,
+    action_summary: `${input.actor.name} deleted ${input.patientName} — ${input.therapyName} and all linked therapy session history`,
+    reason: 'User deleted patient/therapy record',
+  });
 }
 
 async function commitUserPinUpdate(input: {
@@ -821,21 +908,80 @@ export async function superAdminResetAdminPin(input: {
   });
 }
 
-export async function addHoliday(hospitalId: string, holidayDate: string, occasionName: string) {
+async function syncWorkingDaysAfterHolidayChange(hospitalId: string, monthKey: string) {
   const client = getSupabaseClient();
-  const { error } = await client.from('holidays').insert({
-    id: uuid(),
-    hospital_id: hospitalId,
-    holiday_date: holidayDate,
-    occasion_name: occasionName.trim(),
-  });
-  if (error) throw new Error(error.message);
+  const { data: hols } = await client
+    .from('holidays')
+    .select('*')
+    .eq('hospital_id', hospitalId);
+  const summary = computeMonthlyWorkingDays(
+    monthKey,
+    hospitalId,
+    (hols ?? []) as Holiday[]
+  );
+  await client
+    .from('system_settings')
+    .update({
+      working_days_per_month: Math.max(1, summary.workingDays),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('hospital_id', hospitalId);
 }
 
-export async function deleteHoliday(holidayId: string) {
+export async function addHoliday(hospitalId: string, holidayDate: string, occasionName: string) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('holidays').upsert(
+    {
+      id: uuid(),
+      hospital_id: hospitalId,
+      holiday_date: holidayDate,
+      occasion_name: occasionName.trim() || 'Gazetted Holiday',
+    },
+    { onConflict: 'hospital_id,holiday_date' }
+  );
+  if (error) throw new Error(error.message);
+  await syncWorkingDaysAfterHolidayChange(hospitalId, getMonthKey(holidayDate));
+}
+
+export async function batchUpsertHolidays(
+  hospitalId: string,
+  entries: { holidayDate: string; occasionName: string }[],
+  actor: User
+) {
+  if (entries.length === 0) return;
+  const client = getSupabaseClient();
+  const rows = entries.map((e) => ({
+    id: uuid(),
+    hospital_id: hospitalId,
+    holiday_date: e.holidayDate,
+    occasion_name: e.occasionName.trim() || 'Gazetted Holiday',
+  }));
+  const { error } = await client
+    .from('holidays')
+    .upsert(rows, { onConflict: 'hospital_id,holiday_date' });
+  if (error) throw new Error(error.message);
+
+  const lastMonth = getMonthKey(entries[entries.length - 1].holidayDate);
+  await syncWorkingDaysAfterHolidayChange(hospitalId, lastMonth);
+
+  await client.from('audit_logs').insert({
+    hospital_id: hospitalId,
+    actor_user_id: actor.id,
+    actor_name: actor.name,
+    entity_type: 'holidays',
+    entity_id: hospitalId,
+    action_summary: `Marked ${entries.length} Gazetted Holiday(s): ${entries.map((e) => e.holidayDate).join(', ')}`,
+    reason: 'Admin holiday calendar update',
+  });
+}
+
+export async function deleteHoliday(holidayId: string, hospitalId?: string, monthKey?: string) {
   const client = getSupabaseClient();
   const { error } = await client.from('holidays').delete().eq('id', holidayId);
   if (error) throw new Error(error.message);
+  if (hospitalId && monthKey) {
+    await syncWorkingDaysAfterHolidayChange(hospitalId, monthKey);
+  }
 }
 
 export async function addGalleryPhoto(input: {
@@ -1108,6 +1254,7 @@ export async function createReferral(input: {
   gender: Gender;
   patient_mobile: string;
   doctor_id: string;
+  created_by_user_id?: string | null;
   therapy: TherapyMaster;
   total_days: number;
   start_date?: string;
@@ -1136,6 +1283,18 @@ export async function createReferral(input: {
   let rolledOverToNextMonth = false;
 
   if (input.therapy.performed_by !== 'doctor') {
+    const addedTherapists = getAddedTherapistCounts(snap.users, input.hospital_id);
+    if (addedTherapists.total === 0) {
+      throw new Error(
+        'Cannot register or schedule patient: Admin must add at least 1 active Panchakarma Therapist first.'
+      );
+    }
+    if (addedTherapists[input.gender] === 0) {
+      throw new Error(
+        `No active ${input.gender} therapist has been added by Admin yet (Capacity = 0).`
+      );
+    }
+
     const summary = computeDoctorQuota(
       input.hospital_id,
       input.doctor_id,
@@ -1143,7 +1302,8 @@ export async function createReferral(input: {
       settings,
       snap.users,
       snap.referrals,
-      snap.therapies
+      snap.therapies,
+      snap.holidays
     );
     const pool = getRemainingPoolQuota(
       summary,
@@ -1160,7 +1320,8 @@ export async function createReferral(input: {
         settings,
         snap.users,
         snap.referrals,
-        snap.therapies
+        snap.therapies,
+        snap.holidays
       );
       const nextPool = getRemainingPoolQuota(
         nextSummary,
@@ -1191,6 +1352,7 @@ export async function createReferral(input: {
     gender: input.gender,
     patient_mobile: cleanPatientMobile,
     doctor_id: input.doctor_id,
+    created_by_user_id: input.created_by_user_id ?? null,
     therapy_id: input.therapy.id,
     total_days: input.total_days,
     quota_month: targetMonth,
@@ -1235,6 +1397,7 @@ export async function createReferral(input: {
           sessions: snap.sessions,
           referrals: snap.referrals,
           therapies: snap.therapies,
+          users: snap.users,
         })
       : input.start_date || getTodayISO();
 
@@ -1250,6 +1413,7 @@ export async function createReferral(input: {
       sessions: snap.sessions,
       referrals: snap.referrals,
       therapies: snap.therapies,
+      users: snap.users,
     });
 
     dates.forEach((dt, idx) => {
@@ -1296,6 +1460,19 @@ export async function planReferralSlots(
   const therapy = snap.therapies.find((t) => t.id === ref.therapy_id);
   if (!therapy) throw new Error('Therapy not found');
   const settings = snap.settings.find((s) => s.hospital_id === ref.hospital_id);
+  if (therapy.performed_by !== 'doctor') {
+    const addedTherapists = getAddedTherapistCounts(snap.users, ref.hospital_id);
+    if (addedTherapists.total === 0) {
+      throw new Error(
+        'Cannot schedule slots: Admin must add at least 1 active Panchakarma Therapist first.'
+      );
+    }
+    if (addedTherapists[ref.gender] === 0) {
+      throw new Error(
+        `No active ${ref.gender} therapist has been added by Admin yet (Capacity = 0).`
+      );
+    }
+  }
 
   const completedCount = snap.sessions.filter(
     (s) => s.referral_id === referralId && s.status === 'completed'
@@ -1314,6 +1491,7 @@ export async function planReferralSlots(
     sessions: snap.sessions,
     referrals: snap.referrals,
     therapies: snap.therapies,
+    users: snap.users,
   });
 
   if (dates.length < daysToPlan) {

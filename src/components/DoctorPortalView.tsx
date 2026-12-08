@@ -120,6 +120,13 @@ export function DoctorPortalView({
   }, [user, activeDoctors]);
 
   const settings = snapshot.settings.find((s) => s.hospital_id === hospitalId);
+  const activeTherapists = useMemo(
+    () =>
+      snapshot.users.filter(
+        (u) => u.hospital_id === hospitalId && u.role === 'therapist' && u.is_active
+      ),
+    [snapshot.users, hospitalId]
+  );
 
   const quota = useMemo(
     () =>
@@ -130,7 +137,8 @@ export function DoctorPortalView({
         settings,
         snapshot.users,
         snapshot.referrals,
-        snapshot.therapies
+        snapshot.therapies,
+        snapshot.holidays
       ),
     [hospitalId, effectiveDoctor.id, currentMonth, settings, snapshot]
   );
@@ -144,7 +152,8 @@ export function DoctorPortalView({
         settings,
         snapshot.users,
         snapshot.referrals,
-        snapshot.therapies
+        snapshot.therapies,
+        snapshot.holidays
       ),
     [hospitalId, effectiveDoctor.id, nextMonth, settings, snapshot]
   );
@@ -192,6 +201,7 @@ export function DoctorPortalView({
       category: selectedTherapy.category as 'long' | 'short',
       holidays: snapshot.holidays,
       settings,
+      users: snapshot.users,
       sessions: snapshot.sessions,
       referrals: snapshot.referrals,
       therapies: snapshot.therapies,
@@ -257,6 +267,16 @@ export function DoctorPortalView({
   async function handleSubmitReferral(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedTherapy) return;
+    if (
+      activeTherapists.length === 0 &&
+      (selectedTherapy.performed_by !== 'doctor' ||
+        (addSecondTherapy && selectedTherapy2 && selectedTherapy2.performed_by !== 'doctor'))
+    ) {
+      setFormError(
+        'जब तक Admin कम से कम 1 सक्रिय Therapist ऐड नहीं करेगा, तब तक थेरेपिस्ट द्वारा की जाने वाली थेरेपी रेफर/शेड्यूल नहीं की जा सकती।'
+      );
+      return;
+    }
     setFormError('');
     setSubmitting(true);
     try {
@@ -273,6 +293,7 @@ export function DoctorPortalView({
           performedBy: selectedTherapy.performed_by,
           holidays: snapshot.holidays,
           settings,
+          users: snapshot.users,
           sessions: snapshot.sessions,
           referrals: snapshot.referrals,
           therapies: snapshot.therapies,
@@ -285,6 +306,7 @@ export function DoctorPortalView({
           patientMobile,
           hospitalTimings: snapshot.hospitalTimings,
           settings,
+          users: snapshot.users,
           sessions: snapshot.sessions,
           referrals: snapshot.referrals,
           therapies: snapshot.therapies,
@@ -299,6 +321,7 @@ export function DoctorPortalView({
         gender,
         patient_mobile: patientMobile,
         doctor_id: effectiveDoctor.id,
+        created_by_user_id: user.id,
         therapy: selectedTherapy,
         total_days: requestedDays,
         start_date: effectiveStart,
@@ -323,6 +346,7 @@ export function DoctorPortalView({
             performedBy: selectedTherapy2.performed_by,
             holidays: snapshot.holidays,
             settings,
+            users: snapshot.users,
             sessions: snapshot.sessions,
             referrals: snapshot.referrals,
             therapies: snapshot.therapies,
@@ -352,6 +376,7 @@ export function DoctorPortalView({
           gender,
           patient_mobile: patientMobile,
           doctor_id: effectiveDoctor.id,
+          created_by_user_id: user.id,
           therapy: selectedTherapy2,
           total_days: requestedDays,
           start_date: effectiveStart,
@@ -455,6 +480,20 @@ export function DoctorPortalView({
       )}
 
       {/* Primary CTA: New Patient Referral / Doctor Procedure */}
+      {activeTherapists.length === 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold">
+              0 Active Therapists Added — Hospital Capacity is 0
+            </p>
+            <p className="text-[11px] text-amber-900 mt-0.5">
+              Admin द्वारा कम से कम 1 सक्रिय Therapist ऐड करने के बाद ही Therapist-performed थेरेपी की क्षमता और बुकिंग सक्रिय होगी। (Doctor-only procedures अभी भी कर सकते हैं।)
+            </p>
+          </div>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={() => {
@@ -738,7 +777,8 @@ export function DoctorPortalView({
               settings,
               snapshot.users,
               snapshot.referrals,
-              snapshot.therapies
+              snapshot.therapies,
+              snapshot.holidays
             );
             return (
               <div key={doc.id} className="p-4 space-y-1.5">
