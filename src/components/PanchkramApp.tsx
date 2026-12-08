@@ -22,6 +22,7 @@ import { AdminView } from './AdminView';
 import { DoctorPortalView } from './DoctorPortalView';
 import { FloorPlannerView } from './FloorPlannerView';
 import { HomeDashboard } from './HomeDashboard';
+import { InstallAppBanner } from './InstallAppBanner';
 import { LandingView } from './LandingView';
 import { LoginView } from './LoginView';
 import { ReportsView } from './ReportsView';
@@ -160,14 +161,21 @@ export function PanchkramApp() {
   if (!currentUser) {
     if (unauthScreen === 'landing') {
       return (
-        <LandingView
-          hospitals={publicHospitals}
-          galleryPhotos={publicGallery}
-          onGoLogin={(type = 'staff', openCreate = false) => {
-            setLoginPreset({ type, openCreate });
-            setUnauthScreen('login');
-          }}
-        />
+        <>
+          <LandingView
+            hospitals={publicHospitals}
+            galleryPhotos={publicGallery}
+            onGoLogin={(type = 'staff', openCreate = false) => {
+              setLoginPreset({ type, openCreate });
+              setUnauthScreen('login');
+            }}
+          />
+          <div className="fixed bottom-3 left-0 right-0 z-50 pointer-events-none">
+            <div className="pointer-events-auto">
+              <InstallAppBanner />
+            </div>
+          </div>
+        </>
       );
     }
     return (
@@ -228,6 +236,9 @@ export function PanchkramApp() {
           </button>
         </div>
       </header>
+
+      {/* Install as App Banner (when not already installed) */}
+      <InstallAppBanner />
 
       {/* Main Scrollable Content Area */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-3.5 pt-4 pb-24">

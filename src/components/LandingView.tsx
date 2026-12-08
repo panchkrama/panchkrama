@@ -82,7 +82,7 @@ export function LandingView({
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-5 pb-12 space-y-5">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-5 pb-28 space-y-5">
         {!supabaseReady && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
             <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />

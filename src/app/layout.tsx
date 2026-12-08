@@ -24,8 +24,8 @@ export const metadata: Metadata = {
     title: "पंचक्रम",
   },
   icons: {
-    icon: "/images/panchkram-logo.jpg",
-    apple: "/images/panchkram-logo.jpg",
+    icon: "/icons/icon-192.png",
+    apple: "/icons/apple-touch-icon.png",
   },
 };
 
