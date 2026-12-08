@@ -1,30 +1,36 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Droplets, PackagePlus, Plus, Sparkles, Utensils } from 'lucide-react';
+import { Check, CheckCheck, Droplets, PackagePlus, Plus, RotateCcw, Utensils } from 'lucide-react';
 import {
   AYURVEDIC_OILS,
   COMMON_CONSUMABLES,
-  getSuggestedSamagriForTherapy,
+  getTherapyBlueprint,
 } from '@/lib/panchakarma-items';
-import { RequiredItem } from '@/lib/types';
+import { getTherapyThumbnailUrl } from '@/lib/therapy-images';
+import { RequiredItem, TherapyMaster } from '@/lib/types';
 
-const QTY_OPTIONS = [
+export const SAMAGRI_QTY_OPTIONS = [
   '50 gm',
   '100 gm',
+  '200 gm',
   '250 gm',
   '500 gm',
+  '500 ml',
+  '1 litre',
   '1 roll',
   '2 rolls',
   '1 bunch',
+  '8 leaves',
+  '10 leaves',
   '1 pc',
   '2 pcs',
   '4 pcs',
+  '6 pcs',
   '1 meter',
-  '1 litre',
 ];
 
-const DIET_PRESETS = [
+export const DIET_PRESETS = [
   'हल्का गर्म भोजन / मूंग दाल खिचड़ी लें (Light Warm Food)',
   'गर्म पानी पिएं (Drink Warm Water)',
   'ठंडा पानी, दही, तला-भुना व खट्टा न खाएं (Avoid Cold/Curd/Fried)',
@@ -35,6 +41,7 @@ const DIET_PRESETS = [
 
 interface SamagriFieldsProps {
   therapyName: string;
+  therapy?: TherapyMaster | null;
   prescribedOil: string;
   onChangeOil: (oil: string) => void;
   requiredItems: RequiredItem[];
@@ -45,6 +52,7 @@ interface SamagriFieldsProps {
 
 export function SamagriFields({
   therapyName,
+  therapy,
   prescribedOil,
   onChangeOil,
   requiredItems,
@@ -58,8 +66,10 @@ export function SamagriFields({
   const [customItemName, setCustomItemName] = useState('');
   const [customItemQty, setCustomItemQty] = useState('100 gm');
 
-  const suggested = getSuggestedSamagriForTherapy(therapyName);
-  const candidateItems: RequiredItem[] = [...suggested.items];
+  const blueprint = getTherapyBlueprint(therapyName, therapy);
+  const thumbUrl = getTherapyThumbnailUrl(therapyName, therapy?.image_url);
+
+  const candidateItems: RequiredItem[] = [...blueprint.items];
   for (const c of COMMON_CONSUMABLES) {
     if (!candidateItems.some((x) => x.name === c.name)) {
       candidateItems.push(c);
@@ -87,11 +97,26 @@ export function SamagriFields({
     onChangeItems(requiredItems.map((i) => (i.name === name ? { ...i, qty } : i)));
   }
 
-  function handleAutoFillSuggested() {
-    if (suggested.defaultOil && !prescribedOil) {
-      onChangeOil(suggested.defaultOil);
+  function handleTickAllSuggested() {
+    if (blueprint.defaultOil && !prescribedOil) {
+      if (AYURVEDIC_OILS.includes(blueprint.defaultOil)) {
+        setCustomOilMode(false);
+      } else {
+        setCustomOilMode(true);
+      }
+      onChangeOil(blueprint.defaultOil);
     }
-    onChangeItems(suggested.items);
+    onChangeItems(blueprint.items);
+    if (!instructions.trim() && blueprint.defaultInstructions) {
+      onChangeInstructions(blueprint.defaultInstructions);
+    }
+  }
+
+  function handleClearTicks() {
+    onChangeOil('');
+    setCustomOilMode(false);
+    onChangeItems([]);
+    onChangeInstructions('');
   }
 
   function handleAddCustomItem() {
@@ -122,27 +147,70 @@ export function SamagriFields({
 
   return (
     <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      {/* Header + 1-tap Tick All / Clear */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
           <PackagePlus className="w-4 h-4 text-teal-700" />
-          Patient Samagri, Oil &amp; Diet (1-Tap)
+          Patient Requirements • टिक करने पर ही मरीज़ को दिखेगा
         </span>
-        <button
-          type="button"
-          onClick={handleAutoFillSuggested}
-          className="text-[11px] font-bold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1 tap-spring"
-        >
-          <Sparkles className="w-3 h-3" />
-          Auto-Suggest
-        </button>
+        <div className="flex items-center gap-2">
+          {(requiredItems.length > 0 || prescribedOil || instructions) && (
+            <button
+              type="button"
+              onClick={handleClearTicks}
+              className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 inline-flex items-center gap-0.5"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Clear
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleTickAllSuggested}
+            className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold inline-flex items-center gap-1 tap-spring"
+          >
+            <CheckCheck className="w-3.5 h-3.5" />
+            Tick All ({blueprint.items.length})
+          </button>
+        </div>
       </div>
 
-      {/* Prescribed Oil Dropdown */}
+      {/* Small Visual Therapy Context + How it Works Preview */}
+      <div className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-slate-200/70">
+        <img
+          src={thumbUrl}
+          alt={therapyName}
+          className="w-12 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+        />
+        <p className="text-[11px] text-slate-600 leading-snug line-clamp-2">
+          {blueprint.summary}
+        </p>
+      </div>
+
+      {/* Prescribed Oil / Medicine Dropdown */}
       <div className="space-y-1.5">
-        <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-          <Droplets className="w-3.5 h-3.5 text-amber-600" />
-          Prescribed Oil / Medicine • तैल चुनें
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+            <Droplets className="w-3.5 h-3.5 text-amber-600" />
+            Oil / Medicine • तैल/औषधि चुनें
+          </label>
+          {blueprint.defaultOil && prescribedOil !== blueprint.defaultOil && (
+            <button
+              type="button"
+              onClick={() => {
+                if (AYURVEDIC_OILS.includes(blueprint.defaultOil)) {
+                  setCustomOilMode(false);
+                } else {
+                  setCustomOilMode(true);
+                }
+                onChangeOil(blueprint.defaultOil);
+              }}
+              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200"
+            >
+              Use Suggested: {blueprint.defaultOil.split(' (')[0]}
+            </button>
+          )}
+        </div>
         <select
           value={customOilMode ? '__CUSTOM__' : prescribedOil}
           onChange={(e) => {
@@ -156,7 +224,7 @@ export function SamagriFields({
           }}
           className="w-full h-10 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-800"
         >
-          <option value="">-- Select Oil (Optional) --</option>
+          <option value="">-- Optional: Tick/Select Oil or Skip --</option>
           {AYURVEDIC_OILS.map((oil) => (
             <option key={oil} value={oil}>
               {oil}
@@ -177,22 +245,37 @@ export function SamagriFields({
 
       {/* Required Items Checklist with Quantity Dropdowns */}
       <div className="space-y-1.5">
-        <label className="block text-[11px] font-semibold text-slate-600">
-          Tick Items to Bring ({requiredItems.length} selected) • सामान टिक करें
-        </label>
-        <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
-          {candidateItems.map((item) => {
+        <div className="flex items-center justify-between gap-2">
+          <label className="block text-[11px] font-semibold text-slate-600">
+            Tick Items for Patient • सामान टिक करें
+          </label>
+          <span
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+              requiredItems.length > 0
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-slate-200 text-slate-600'
+            }`}
+          >
+            {requiredItems.length > 0
+              ? `${requiredItems.length} Ticked → Patient`
+              : '0 Ticked (Not sent)'}
+          </span>
+        </div>
+
+        <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+          {candidateItems.map((item, idx) => {
             const active = isSelected(item.name);
+            const isTherapySpecific = idx < blueprint.items.length;
             const activeQty = requiredItems.find((i) => i.name === item.name)?.qty ?? item.qty;
-            const qtyChoices = QTY_OPTIONS.includes(activeQty)
-              ? QTY_OPTIONS
-              : [activeQty, ...QTY_OPTIONS];
+            const qtyChoices = SAMAGRI_QTY_OPTIONS.includes(activeQty)
+              ? SAMAGRI_QTY_OPTIONS
+              : [activeQty, ...SAMAGRI_QTY_OPTIONS];
             return (
               <div
                 key={item.name}
                 className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 border text-xs transition-colors ${
                   active
-                    ? 'bg-teal-50/80 border-teal-200 text-teal-950'
+                    ? 'bg-teal-50/85 border-teal-300 text-teal-950'
                     : 'bg-white border-slate-200/70 text-slate-700'
                 }`}
               >
@@ -210,7 +293,14 @@ export function SamagriFields({
                   >
                     {active && <Check className="w-3 h-3" />}
                   </span>
-                  <span className="truncate font-medium">{item.name}</span>
+                  <span className="truncate font-medium">
+                    {item.name}
+                    {isTherapySpecific && !active && (
+                      <span className="ml-1.5 text-[9px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
+                        Recommended
+                      </span>
+                    )}
+                  </span>
                 </button>
                 <select
                   disabled={!active}
@@ -243,7 +333,7 @@ export function SamagriFields({
             onChange={(e) => setCustomItemQty(e.target.value)}
             className="w-24 h-9 px-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold"
           >
-            {QTY_OPTIONS.map((q) => (
+            {SAMAGRI_QTY_OPTIONS.map((q) => (
               <option key={q} value={q}>
                 {q}
               </option>
@@ -261,10 +351,21 @@ export function SamagriFields({
 
       {/* 1-Tap Diet / Pathya-Apathya Checkboxes */}
       <div className="space-y-1.5">
-        <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-          <Utensils className="w-3.5 h-3.5 text-teal-700" />
-          Tick Diet &amp; Pathya Note • परहेज़ टिक करें
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+            <Utensils className="w-3.5 h-3.5 text-teal-700" />
+            Tick Diet &amp; Pathya Note • परहेज़ टिक करें
+          </label>
+          {blueprint.defaultInstructions && !instructions && (
+            <button
+              type="button"
+              onClick={() => onChangeInstructions(blueprint.defaultInstructions)}
+              className="text-[10px] font-bold text-teal-700 hover:underline"
+            >
+              Tick Default Prep
+            </button>
+          )}
+        </div>
         <div className="space-y-1">
           {DIET_PRESETS.map((preset) => {
             const checked = isDietChecked(preset);

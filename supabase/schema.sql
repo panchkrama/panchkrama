@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS therapies_master (
   performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor')),
   duration_minutes INTEGER NOT NULL DEFAULT 30 CHECK (duration_minutes > 0),
   rate NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
+  image_url TEXT DEFAULT '',
+  therapy_summary TEXT DEFAULT '',
+  default_oil TEXT DEFAULT '',
+  default_required_items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  default_instructions TEXT DEFAULT '',
   is_active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -193,6 +198,11 @@ ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS registration_no TEXT DEFA
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS prescribed_oil TEXT DEFAULT '';
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS required_items JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS patient_instructions TEXT DEFAULT '';
+ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT '';
+ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS therapy_summary TEXT DEFAULT '';
+ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_oil TEXT DEFAULT '';
+ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_required_items JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE therapies_master ADD COLUMN IF NOT EXISTS default_instructions TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);

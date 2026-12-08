@@ -1350,6 +1350,7 @@ export function FloorPlannerView({
           {selectedRegTherapy && (
             <SamagriFields
               therapyName={selectedRegTherapy.name}
+              therapy={selectedRegTherapy}
               prescribedOil={regOil}
               onChangeOil={setRegOil}
               requiredItems={regItems}
@@ -1703,6 +1704,7 @@ export function FloorPlannerView({
           >
             <SamagriFields
               therapyName={therapyMap.get(editingSamagriRef.therapy_id)?.name ?? ''}
+              therapy={therapyMap.get(editingSamagriRef.therapy_id)}
               prescribedOil={editOil}
               onChangeOil={setEditOil}
               requiredItems={editItems}

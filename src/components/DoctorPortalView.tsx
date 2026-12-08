@@ -882,6 +882,7 @@ export function DoctorPortalView({
           {selectedTherapy && (
             <SamagriFields
               therapyName={selectedTherapy.name}
+              therapy={selectedTherapy}
               prescribedOil={prescribedOil}
               onChangeOil={setPrescribedOil}
               requiredItems={requiredItems}
@@ -993,6 +994,7 @@ export function DoctorPortalView({
           >
             <SamagriFields
               therapyName={therapyMap.get(editingSamagriRef.therapy_id)?.name ?? ''}
+              therapy={therapyMap.get(editingSamagriRef.therapy_id)}
               prescribedOil={editOil}
               onChangeOil={setEditOil}
               requiredItems={editItems}

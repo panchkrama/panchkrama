@@ -732,6 +732,27 @@ export async function upsertTherapy(therapy: Omit<TherapyMaster, 'id'> & { id?: 
   }
 }
 
+export async function syncTherapyDefaultsToActiveReferrals(input: {
+  therapyId: string;
+  hospitalId: string;
+  prescribedOil: string;
+  requiredItems: RequiredItem[];
+  patientInstructions: string;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('patient_referrals')
+    .update({
+      prescribed_oil: input.prescribedOil,
+      required_items: input.requiredItems,
+      patient_instructions: input.patientInstructions,
+    })
+    .eq('hospital_id', input.hospitalId)
+    .eq('therapy_id', input.therapyId)
+    .in('status', ['pending_plan', 'active']);
+  if (error) throw new Error(error.message);
+}
+
 export async function bulkImportTherapies(
   hospitalId: string,
   rows: Omit<TherapyMaster, 'id' | 'hospital_id'>[]

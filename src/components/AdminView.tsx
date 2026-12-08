@@ -26,6 +26,7 @@ import {
   getMonthKey,
   getTodayISO,
 } from '@/lib/engine';
+import { getTherapyBlueprint } from '@/lib/panchakarma-items';
 import {
   addGalleryPhoto,
   addHoliday,
@@ -35,6 +36,7 @@ import {
   deleteGalleryPhoto,
   deleteHoliday,
   saveStaffUser,
+  syncTherapyDefaultsToActiveReferrals,
   updateHospitalProfile,
   updateSystemSettings,
   upsertHospitalTiming,
@@ -42,13 +44,20 @@ import {
 } from '@/lib/store';
 import { uploadAssetFile } from '@/lib/supabase/client';
 import {
+  compressTherapyPhotoFile,
+  getTherapyThumbnailUrl,
+  THERAPY_PHOTO_PRESETS,
+} from '@/lib/therapy-images';
+import {
   PanchkramDataSnapshot,
   PerformedBy,
+  RequiredItem,
   TherapyCategory,
   TherapyMaster,
   User,
   UserRole,
 } from '@/lib/types';
+import { SamagriFields } from './SamagriEditorSheet';
 import { Avatar } from './ui/Avatar';
 import { RotaryDurationDial } from './ui/RotaryDurationDial';
 import { SheetModal } from './ui/SheetModal';
@@ -139,6 +148,13 @@ export function AdminView({
   const [thDur, setThDur] = useState('25');
   const [thRate, setThRate] = useState('60');
   const [thActive, setThActive] = useState(true);
+  const [thImageUrl, setThImageUrl] = useState('');
+  const [thPhotoUploading, setThPhotoUploading] = useState(false);
+  const [thSummary, setThSummary] = useState('');
+  const [thDefaultOil, setThDefaultOil] = useState('');
+  const [thDefaultItems, setThDefaultItems] = useState<RequiredItem[]>([]);
+  const [thDefaultInstructions, setThDefaultInstructions] = useState('');
+  const [thSyncActive, setThSyncActive] = useState(false);
 
   // Bulk Import Sheet
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -399,6 +415,13 @@ export function AdminView({
       setThDur(String(t.duration_minutes));
       setThRate(String(t.rate));
       setThActive(t.is_active);
+      const bp = getTherapyBlueprint(t.name, t);
+      setThImageUrl(t.image_url || '');
+      setThSummary(bp.summary);
+      setThDefaultOil(bp.defaultOil);
+      setThDefaultItems(bp.items);
+      setThDefaultInstructions(bp.defaultInstructions);
+      setThSyncActive(false);
     } else {
       setEditingTherapy(null);
       const nextSr =
@@ -410,6 +433,12 @@ export function AdminView({
       setThDur('25');
       setThRate('60');
       setThActive(true);
+      setThImageUrl('');
+      setThSummary('');
+      setThDefaultOil('');
+      setThDefaultItems([]);
+      setThDefaultInstructions('');
+      setThSyncActive(false);
     }
     setTherapySheetOpen(true);
   }
@@ -427,10 +456,29 @@ export function AdminView({
         duration_minutes: Math.max(5, Number(thDur) || 20),
         rate: Math.max(0, Number(thRate) || 0),
         is_active: thActive,
+        image_url: thImageUrl.trim(),
+        therapy_summary: thSummary.trim(),
+        default_oil: thDefaultOil.trim(),
+        default_required_items: thDefaultItems,
+        default_instructions: thDefaultInstructions.trim(),
       });
+      if (editingTherapy?.id && thSyncActive) {
+        await syncTherapyDefaultsToActiveReferrals({
+          therapyId: editingTherapy.id,
+          hospitalId,
+          prescribedOil: thDefaultOil.trim(),
+          requiredItems: thDefaultItems,
+          patientInstructions: thDefaultInstructions.trim(),
+        });
+      }
       await onRefresh();
       setTherapySheetOpen(false);
-      showToast('ok', 'Master therapy rate saved.');
+      showToast(
+        'ok',
+        thSyncActive
+          ? 'Therapy updated uniformly across hospital & active patients.'
+          : 'Master therapy & uniform defaults saved.'
+      );
     } catch (err) {
       showToast('warn', err instanceof Error ? err.message : 'Save failed');
     }
@@ -1122,30 +1170,37 @@ export function AdminView({
                 key={t.id}
                 type="button"
                 onClick={() => openEditTherapy(t)}
-                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50"
+                className="w-full px-4 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-slate-50"
               >
-                <div className="min-w-0">
-                  <p className="text-[13px] font-bold text-slate-900 truncate">
-                    {t.sr_no}. {t.name}
-                  </p>
-                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        t.category === 'long'
-                          ? 'bg-teal-50 text-teal-800'
-                          : t.category === 'short'
-                            ? 'bg-sky-50 text-sky-800'
-                            : 'bg-amber-50 text-amber-800'
-                      }`}
-                    >
-                      {t.performed_by === 'doctor' ? 'DOCTOR' : t.category.toUpperCase()}
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
-                      {t.duration_minutes} mins
-                    </span>
-                    {!t.is_active && (
-                      <span className="text-[10px] font-bold text-rose-600">• INACTIVE</span>
-                    )}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={getTherapyThumbnailUrl(t.name, t.image_url)}
+                    alt={t.name}
+                    className="w-11 h-9 rounded-lg object-cover border border-slate-200 bg-slate-100 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-slate-900 truncate">
+                      {t.sr_no}. {t.name}
+                    </p>
+                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          t.category === 'long'
+                            ? 'bg-teal-50 text-teal-800'
+                            : t.category === 'short'
+                              ? 'bg-sky-50 text-sky-800'
+                              : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {t.performed_by === 'doctor' ? 'DOCTOR' : t.category.toUpperCase()}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                        {t.duration_minutes} mins
+                      </span>
+                      {!t.is_active && (
+                        <span className="text-[10px] font-bold text-rose-600">• INACTIVE</span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <span className="text-xs font-extrabold text-teal-800 tabular-nums shrink-0">
@@ -1504,11 +1559,117 @@ export function AdminView({
             />
           </label>
 
+          {/* Uniform Therapy Photo Picker + Tiny Compressed Upload */}
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <Camera className="w-4 h-4 text-teal-700" />
+                Therapy Photo (Uniform for Patient &amp; Staff)
+              </span>
+              <label className="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[10px] font-bold cursor-pointer inline-flex items-center gap-1">
+                <Upload className="w-3 h-3" />
+                {thPhotoUploading ? 'Uploading...' : 'Upload Small'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setThPhotoUploading(true);
+                    try {
+                      const tiny = await compressTherapyPhotoFile(file);
+                      const uploaded = await uploadAssetFile('panchakarma-gallery', tiny, 'therapies');
+                      if (uploaded) {
+                        setThImageUrl(uploaded);
+                        showToast('ok', 'Compressed photo uploaded (<15 KB).');
+                      }
+                    } finally {
+                      setThPhotoUploading(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <img
+                src={getTherapyThumbnailUrl(thName || 'Therapy', thImageUrl)}
+                alt={thName || 'Preview'}
+                className="w-20 h-14 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+              />
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {THERAPY_PHOTO_PRESETS.map((p) => {
+                  const active = (thImageUrl || getTherapyThumbnailUrl(thName)) === p.url;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.label}
+                      onClick={() => setThImageUrl(p.url)}
+                      className={`shrink-0 rounded-lg overflow-hidden border-2 transition-all ${
+                        active ? 'border-teal-700 scale-105' : 'border-transparent opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={p.url} alt={p.label} className="w-11 h-8 object-cover" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Uniform Patient How-It-Works Summary */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              How Therapy Works (Shown to Patients &amp; Staff) • थेरेपी विवरण
+            </label>
+            <textarea
+              rows={2}
+              value={thSummary}
+              onChange={(e) => setThSummary(e.target.value)}
+              placeholder="e.g. कमर पर उड़द आटे की रिंग बनाकर गुनगुना तैल भरा जाता है..."
+              className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+            />
+          </div>
+
+          {/* Uniform Default Requirements, Oil & Instructions */}
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-extrabold text-slate-700">
+              Uniform Therapy Requirements • डॉक्टर व थेरेपिस्ट के लिए डिफ़ॉल्ट सूची
+            </p>
+            <SamagriFields
+              therapyName={thName || 'Therapy'}
+              therapy={editingTherapy}
+              prescribedOil={thDefaultOil}
+              onChangeOil={setThDefaultOil}
+              requiredItems={thDefaultItems}
+              onChangeItems={setThDefaultItems}
+              instructions={thDefaultInstructions}
+              onChangeInstructions={setThDefaultInstructions}
+            />
+          </div>
+
+          {editingTherapy && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950">
+              <input
+                type="checkbox"
+                checked={thSyncActive}
+                onChange={(e) => setThSyncActive(e.target.checked)}
+                className="w-4 h-4 accent-amber-700 mt-0.5 shrink-0"
+              />
+              <span>
+                <strong>Sync uniformly to active patients</strong> — Also update oil, items &amp; instructions on currently scheduled/pending referrals of this therapy.
+              </span>
+            </label>
+          )}
+
           <button
             type="submit"
+            disabled={thPhotoUploading}
             className="w-full h-12 rounded-xl bg-teal-700 text-white font-bold text-sm"
           >
-            Save Therapy
+            Save Uniform Therapy Settings
           </button>
         </form>
       </SheetModal>

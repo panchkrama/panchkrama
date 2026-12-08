@@ -56,6 +56,11 @@ export interface Holiday {
   occasion_name: string;
 }
 
+export interface RequiredItem {
+  name: string;
+  qty: string;
+}
+
 export interface TherapyMaster {
   id: string;
   hospital_id: string;
@@ -66,11 +71,11 @@ export interface TherapyMaster {
   duration_minutes: number;
   rate: number;
   is_active: boolean;
-}
-
-export interface RequiredItem {
-  name: string;
-  qty: string;
+  image_url?: string;
+  therapy_summary?: string;
+  default_oil?: string;
+  default_required_items?: RequiredItem[];
+  default_instructions?: string;
 }
 
 export interface PatientReferral {

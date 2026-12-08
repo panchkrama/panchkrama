@@ -5,13 +5,17 @@ import {
   Clock,
   Droplets,
   IndianRupee,
+  Info,
   LogOut,
   MessageCircle,
   PackageCheck,
   Send,
   Utensils,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import { formatDisplayDate, formatSlotRangeDisplay } from '@/lib/engine';
+import { getTherapyBlueprint } from '@/lib/panchakarma-items';
 import { markMessagesRead, sendChatMessage } from '@/lib/store';
 import { getTherapyThumbnailUrl } from '@/lib/therapy-images';
 import { PanchkramDataSnapshot, PatientSessionProfile } from '@/lib/types';
@@ -35,6 +39,11 @@ export function PatientPortalView({
   const [activeTab, setActiveTab] = useState<'my_plan' | 'query'>('my_plan');
   const [queryText, setQueryText] = useState('');
   const [sending, setSending] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState<{
+    url: string;
+    title: string;
+    summary: string;
+  } | null>(null);
 
   const therapyMap = useMemo(
     () => new Map(snapshot.therapies.map((t) => [t.id, t])),
@@ -169,6 +178,8 @@ export function PatientPortalView({
             {myReferrals.map((ref) => {
               const th = therapyMap.get(ref.therapy_id);
               const doc = userMap.get(ref.doctor_id);
+              const thumbUrl = getTherapyThumbnailUrl(th?.name ?? '', th?.image_url);
+              const blueprint = getTherapyBlueprint(th?.name ?? '', th);
               const sessions = snapshot.sessions
                 .filter((s) => s.referral_id === ref.id && s.status !== 'cancelled')
                 .sort((a, b) => a.day_number - b.day_number || a.scheduled_date.localeCompare(b.scheduled_date));
@@ -177,15 +188,31 @@ export function PatientPortalView({
 
               return (
                 <div key={ref.id} className="space-y-3">
-                  {/* Main Therapy Overview Card with Small Therapy Photo */}
+                  {/* Main Therapy Overview Card with Visual Therapy Photo & How-It-Works */}
                   <div className="ios-card p-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
-                        <img
-                          src={getTherapyThumbnailUrl(th?.name ?? '')}
-                          alt={th?.name ?? 'Therapy'}
-                          className="w-16 h-12 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              url: thumbUrl,
+                              title: th?.name ?? 'Panchakarma Therapy',
+                              summary: blueprint.summary,
+                            })
+                          }
+                          className="relative group shrink-0 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 tap-spring"
+                          title="Tap to see therapy photo"
+                        >
+                          <img
+                            src={thumbUrl}
+                            alt={th?.name ?? 'Therapy'}
+                            className="w-20 h-16 object-cover"
+                          />
+                          <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center">
+                            <ZoomIn className="w-3 h-3" />
+                          </span>
+                        </button>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <h2 className="text-[16px] font-extrabold text-slate-900 leading-snug">
@@ -211,6 +238,17 @@ export function PatientPortalView({
                       >
                         {ref.payment_cleared ? 'Paid ✓' : `Paid ₹${ref.paid_fee}/₹${ref.total_fee}`}
                       </span>
+                    </div>
+
+                    {/* How this therapy is done */}
+                    <div className="rounded-xl bg-teal-50/70 border border-teal-100 px-3 py-2 text-xs text-teal-950 flex items-start gap-2">
+                      <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800">
+                          यह थेरेपी कैसी होनी है • How Therapy Works
+                        </p>
+                        <p className="mt-0.5 leading-snug">{blueprint.summary}</p>
+                      </div>
                     </div>
 
                     {/* Doctor Info with Photo */}
@@ -479,6 +517,39 @@ export function PatientPortalView({
           </div>
         )}
       </main>
+
+      {/* Photo Preview Lightbox */}
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white overflow-hidden shadow-2xl animate-card-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative">
+              <img
+                src={previewPhoto.url}
+                alt={previewPhoto.title}
+                className="w-full aspect-[4/3] object-cover bg-slate-100"
+              />
+              <button
+                type="button"
+                aria-label="Close photo"
+                onClick={() => setPreviewPhoto(null)}
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-1.5">
+              <h3 className="text-sm font-extrabold text-slate-900">{previewPhoto.title}</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">{previewPhoto.summary}</p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
