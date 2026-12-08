@@ -13,6 +13,8 @@ import { MASTER_THERAPIES_SEED } from './master-therapies-seed';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase/client';
 import {
   AuditLog,
+  ChatMessage,
+  DoOrder,
   GalleryPhoto,
   Gender,
   Holiday,
@@ -20,7 +22,9 @@ import {
   HospitalTiming,
   PanchkramDataSnapshot,
   PatientReferral,
+  PatientSessionProfile,
   PaymentMode,
+  RequiredItem,
   SystemSettings,
   TherapyMaster,
   TherapySession,
@@ -29,6 +33,7 @@ import {
 } from './types';
 
 const SESSION_KEY = 'panchkram_active_user_id_v1';
+const PATIENT_MOBILE_KEY = 'panchkram_patient_mobile_v1';
 
 function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -53,6 +58,8 @@ export function emptySnapshot(): PanchkramDataSnapshot {
     auditLogs: [],
     galleryPhotos: [],
     hospitalTimings: [],
+    chatMessages: [],
+    doOrders: [],
   };
 }
 
@@ -81,7 +88,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
   }
   const client = getSupabaseClient();
 
-  const [h, u, st, hol, th, ref, ses, aud, gal, tim] = await Promise.all([
+  const [h, u, st, hol, th, ref, ses, aud, gal, tim, chat, orders] = await Promise.all([
     client.from('hospitals').select('*').order('created_at', { ascending: true }),
     client.from('users').select('*').order('created_at', { ascending: true }),
     client.from('system_settings').select('*'),
@@ -92,6 +99,8 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
     client.from('gallery_photos').select('*').order('created_at', { ascending: false }),
     client.from('hospital_timings').select('*').order('month_key', { ascending: true }),
+    client.from('chat_messages').select('*').order('created_at', { ascending: true }),
+    client.from('do_orders').select('*').order('created_at', { ascending: false }),
   ]);
 
   if (h.error) throw new Error(h.error.message);
@@ -113,6 +122,8 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     auditLogs: (aud.data ?? []) as AuditLog[],
     galleryPhotos: (gal.data ?? []) as GalleryPhoto[],
     hospitalTimings: (tim.data ?? []) as HospitalTiming[],
+    chatMessages: (chat.data ?? []) as ChatMessage[],
+    doOrders: (orders.data ?? []) as DoOrder[],
   };
 }
 
@@ -125,6 +136,48 @@ export function setStoredSessionUserId(userId: string | null) {
   if (typeof window === 'undefined') return;
   if (userId) localStorage.setItem(SESSION_KEY, userId);
   else localStorage.removeItem(SESSION_KEY);
+}
+
+export function getStoredPatientMobile(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(PATIENT_MOBILE_KEY);
+}
+
+export function setStoredPatientMobile(mobile: string | null) {
+  if (typeof window === 'undefined') return;
+  if (mobile) localStorage.setItem(PATIENT_MOBILE_KEY, mobile);
+  else localStorage.removeItem(PATIENT_MOBILE_KEY);
+}
+
+export async function loginPatientByMobile(
+  mobile: string
+): Promise<{ patient: PatientSessionProfile | null; error?: string }> {
+  const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10) {
+    return { patient: null, error: 'Enter a valid 10-digit registered Mobile Number' };
+  }
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('patient_referrals')
+    .select('patient_name, hospital_id, patient_mobile')
+    .eq('patient_mobile', cleanMobile)
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (error) return { patient: null, error: error.message };
+  if (!data || data.length === 0) {
+    return {
+      patient: null,
+      error: 'No therapy record found for this mobile number. Ask your Doctor/Therapist to add your mobile.',
+    };
+  }
+  return {
+    patient: {
+      mobile: cleanMobile,
+      patientName: data[0].patient_name,
+      hospitalId: data[0].hospital_id,
+    },
+  };
 }
 
 export async function loginWithMobileAndPin(
@@ -523,6 +576,9 @@ export async function createReferral(input: {
   start_date?: string;
   slot_time?: string;
   auto_schedule?: boolean;
+  prescribed_oil?: string;
+  required_items?: RequiredItem[];
+  patient_instructions?: string;
   notes?: string;
 }): Promise<{ referral: PatientReferral; quotaMonthUsed: string; rolledOverToNextMonth: boolean }> {
   const snap = await loadSnapshot();
@@ -585,6 +641,9 @@ export async function createReferral(input: {
     payment_cleared: totalFee === 0,
     absent_count: 0,
     status: isDoctorProc || input.auto_schedule ? 'active' : 'pending_plan',
+    prescribed_oil: input.prescribed_oil?.trim() ?? '',
+    required_items: input.required_items ?? [],
+    patient_instructions: input.patient_instructions?.trim() ?? '',
     notes: input.notes?.trim() ?? '',
     created_at: new Date().toISOString(),
   };
@@ -991,6 +1050,100 @@ export async function adminEditPastSession(input: {
     .eq('id', ref.id);
 
   await client.from('audit_logs').insert(log);
+}
+
+export async function updateReferralSamagri(
+  referralId: string,
+  patch: {
+    prescribed_oil?: string;
+    required_items?: RequiredItem[];
+    patient_instructions?: string;
+  }
+) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('patient_referrals')
+    .update({
+      prescribed_oil: patch.prescribed_oil ?? '',
+      required_items: patch.required_items ?? [],
+      patient_instructions: patch.patient_instructions ?? '',
+    })
+    .eq('id', referralId);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateStaffOwnPhoto(userId: string, photoUrl: string) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('users').update({ photo_url: photoUrl }).eq('id', userId);
+  if (error) throw new Error(error.message);
+}
+
+export async function sendChatMessage(input: {
+  hospitalId: string;
+  senderType: 'staff' | 'patient';
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  recipientType: 'staff' | 'patient';
+  recipientId: string;
+  referralId?: string | null;
+  message: string;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('chat_messages').insert({
+    id: uuid(),
+    hospital_id: input.hospitalId,
+    sender_type: input.senderType,
+    sender_id: input.senderId,
+    sender_name: input.senderName,
+    sender_role: input.senderRole,
+    recipient_type: input.recipientType,
+    recipient_id: input.recipientId,
+    referral_id: input.referralId ?? null,
+    message: input.message.trim(),
+    is_read: false,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function markMessagesRead(recipientId: string, senderId: string) {
+  const client = getSupabaseClient();
+  await client
+    .from('chat_messages')
+    .update({ is_read: true })
+    .eq('recipient_id', recipientId)
+    .eq('sender_id', senderId)
+    .eq('is_read', false);
+}
+
+export async function createDoOrder(input: {
+  district: string;
+  hospitalId?: string | null;
+  sender: User;
+  title: string;
+  message: string;
+}) {
+  const client = getSupabaseClient();
+  const { error } = await client.from('do_orders').insert({
+    id: uuid(),
+    district: input.district,
+    hospital_id: input.hospitalId || null,
+    sender_id: input.sender.id,
+    sender_name: input.sender.name,
+    title: input.title.trim(),
+    message: input.message.trim(),
+    is_active: true,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function toggleDoOrderActive(orderId: string, isActive: boolean) {
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('do_orders')
+    .update({ is_active: isActive })
+    .eq('id', orderId);
+  if (error) throw new Error(error.message);
 }
 
 export { isSupabaseConfigured, isHolidayOrSunday };

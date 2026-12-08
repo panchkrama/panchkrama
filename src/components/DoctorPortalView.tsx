@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   IndianRupee,
+  PackageCheck,
   Plus,
   Search,
   Sparkles,
@@ -24,14 +25,18 @@ import {
   getRemainingPoolQuota,
   getTodayISO,
 } from '@/lib/engine';
-import { createReferral, markSessionCompleted } from '@/lib/store';
+import { getSuggestedSamagriForTherapy } from '@/lib/panchakarma-items';
+import { createReferral, markSessionCompleted, updateReferralSamagri } from '@/lib/store';
 import {
   Gender,
   PanchkramDataSnapshot,
+  PatientReferral,
   PaymentMode,
+  RequiredItem,
   TherapyMaster,
   User,
 } from '@/lib/types';
+import { SamagriFields } from './SamagriEditorSheet';
 import { SheetModal } from './ui/SheetModal';
 
 interface DoctorPortalViewProps {
@@ -67,8 +72,17 @@ export function DoctorPortalView({
   const [startDate, setStartDate] = useState(today);
   const [autoSchedule, setAutoSchedule] = useState(true);
   const [notes, setNotes] = useState('');
+  const [prescribedOil, setPrescribedOil] = useState('');
+  const [requiredItems, setRequiredItems] = useState<RequiredItem[]>([]);
+  const [patientInstructions, setPatientInstructions] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // Edit Samagri/Diet Sheet for an existing referral
+  const [editingSamagriRef, setEditingSamagriRef] = useState<PatientReferral | null>(null);
+  const [editOil, setEditOil] = useState('');
+  const [editItems, setEditItems] = useState<RequiredItem[]>([]);
+  const [editInstructions, setEditInstructions] = useState('');
 
   // Complete Doctor Procedure Sheet
   const [completingProcSessionId, setCompletingProcSessionId] = useState<string | null>(null);
@@ -200,6 +214,9 @@ export function DoctorPortalView({
 
   function handleSelectTherapy(t: TherapyMaster) {
     setSelectedTherapyId(t.id);
+    const sug = getSuggestedSamagriForTherapy(t.name);
+    setPrescribedOil(sug.defaultOil);
+    setRequiredItems(sug.items);
     if (t.performed_by === 'doctor' || t.name.toLowerCase().includes('full course')) {
       setTotalDays('1');
     } else if (totalDays === '1') {
@@ -256,6 +273,9 @@ export function DoctorPortalView({
         start_date: effectiveStart,
         slot_time: autoSlotTime,
         auto_schedule: autoSchedule,
+        prescribed_oil: prescribedOil,
+        required_items: requiredItems,
+        patient_instructions: patientInstructions,
         notes,
       });
       await onRefresh();
@@ -263,6 +283,9 @@ export function DoctorPortalView({
       setRegistrationNo('');
       setPatientName('');
       setPatientMobile('');
+      setPrescribedOil('');
+      setRequiredItems([]);
+      setPatientInstructions('');
       setNotes('');
       setToast({
         type: res.rolledOverToNextMonth ? 'warn' : 'ok',
@@ -486,6 +509,25 @@ export function DoctorPortalView({
                     <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                       <div className="h-full rounded-full bg-teal-600" style={{ width: `${pct}%` }} />
                     </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                    <span className="text-slate-500 truncate">
+                      {ref.prescribed_oil ? `Oil: ${ref.prescribed_oil}` : 'No oil/items tagged yet'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSamagriRef(ref);
+                        setEditOil(ref.prescribed_oil ?? '');
+                        setEditItems(ref.required_items ?? []);
+                        setEditInstructions(ref.patient_instructions ?? '');
+                      }}
+                      className="text-teal-700 font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <PackageCheck className="w-3.5 h-3.5" />
+                      Items &amp; Diet
+                    </button>
                   </div>
                 </div>
               );
@@ -818,6 +860,18 @@ export function DoctorPortalView({
             </label>
           )}
 
+          {selectedTherapy && (
+            <SamagriFields
+              therapyName={selectedTherapy.name}
+              prescribedOil={prescribedOil}
+              onChangeOil={setPrescribedOil}
+              requiredItems={requiredItems}
+              onChangeItems={setRequiredItems}
+              instructions={patientInstructions}
+              onChangeInstructions={setPatientInstructions}
+            />
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Clinical Notes (Optional)
@@ -885,6 +939,48 @@ export function DoctorPortalView({
             Mark Procedure Completed
           </button>
         </form>
+      </SheetModal>
+
+      {/* Edit Prescribed Oil, Items & Diet Sheet */}
+      <SheetModal
+        open={Boolean(editingSamagriRef)}
+        onClose={() => setEditingSamagriRef(null)}
+        title="Update Patient Items, Oil & Diet"
+        subtitle={editingSamagriRef?.patient_name}
+      >
+        {editingSamagriRef && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await updateReferralSamagri(editingSamagriRef.id, {
+                prescribed_oil: editOil,
+                required_items: editItems,
+                patient_instructions: editInstructions,
+              });
+              await onRefresh();
+              setEditingSamagriRef(null);
+              setToast({ type: 'ok', msg: 'Updated items, oil & patient diet note.' });
+              setTimeout(() => setToast(null), 4000);
+            }}
+            className="space-y-4"
+          >
+            <SamagriFields
+              therapyName={therapyMap.get(editingSamagriRef.therapy_id)?.name ?? ''}
+              prescribedOil={editOil}
+              onChangeOil={setEditOil}
+              requiredItems={editItems}
+              onChangeItems={setEditItems}
+              instructions={editInstructions}
+              onChangeInstructions={setEditInstructions}
+            />
+            <button
+              type="submit"
+              className="w-full h-12 rounded-xl bg-teal-700 text-white font-bold text-sm"
+            >
+              Save Items &amp; Diet Note
+            </button>
+          </form>
+        )}
       </SheetModal>
     </div>
   );

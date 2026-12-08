@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS patient_referrals (
   payment_cleared BOOLEAN NOT NULL DEFAULT false,
   absent_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'pending_plan' CHECK (status IN ('pending_plan', 'active', 'completed', 'dropped_absent')),
+  prescribed_oil TEXT DEFAULT '',
+  required_items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  patient_instructions TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -126,10 +129,44 @@ CREATE TABLE IF NOT EXISTS hospital_timings (
   UNIQUE (hospital_id, month_key)
 );
 
+-- 11. CROSS-ROLE CHAT & PATIENT QUERIES
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+  sender_type TEXT NOT NULL CHECK (sender_type IN ('staff', 'patient')),
+  sender_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  sender_role TEXT NOT NULL,
+  recipient_type TEXT NOT NULL CHECK (recipient_type IN ('staff', 'patient')),
+  recipient_id TEXT NOT NULL,
+  referral_id UUID REFERENCES patient_referrals(id) ON DELETE SET NULL,
+  message TEXT NOT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_hospital_created ON chat_messages(hospital_id, created_at DESC);
+
+-- 12. DO FLASH ORDERS / BROADCAST NOTIFICATIONS
+CREATE TABLE IF NOT EXISTS do_orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  district TEXT NOT NULL,
+  hospital_id UUID REFERENCES hospitals(id) ON DELETE CASCADE,
+  sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sender_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Idempotent column upgrades for live migrations
 ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS slot_time TEXT DEFAULT '';
 ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS created_by_mobile TEXT;
 ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS registration_no TEXT DEFAULT '';
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS prescribed_oil TEXT DEFAULT '';
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS required_items JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS patient_instructions TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
@@ -197,6 +234,8 @@ ALTER TABLE therapy_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE hospital_timings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE do_orders ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "App access hospitals" ON hospitals;
 CREATE POLICY "App access hospitals" ON hospitals FOR ALL USING (true) WITH CHECK (true);
@@ -227,3 +266,9 @@ CREATE POLICY "App access gallery_photos" ON gallery_photos FOR ALL USING (true)
 
 DROP POLICY IF EXISTS "App access hospital_timings" ON hospital_timings;
 CREATE POLICY "App access hospital_timings" ON hospital_timings FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access chat_messages" ON chat_messages;
+CREATE POLICY "App access chat_messages" ON chat_messages FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access do_orders" ON do_orders;
+CREATE POLICY "App access do_orders" ON do_orders FOR ALL USING (true) WITH CHECK (true);

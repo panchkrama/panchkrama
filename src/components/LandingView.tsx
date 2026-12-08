@@ -10,18 +10,24 @@ import {
   PlusCircle,
   ShieldCheck,
   Upload,
+  User as UserIcon,
   UserCheck,
   Users,
 } from 'lucide-react';
-import { createHospitalAndAdmin, loginWithMobileAndPin } from '@/lib/store';
+import {
+  createHospitalAndAdmin,
+  loginPatientByMobile,
+  loginWithMobileAndPin,
+} from '@/lib/store';
 import { isSupabaseConfigured, uploadAssetFile } from '@/lib/supabase/client';
-import { GalleryPhoto, Hospital, User } from '@/lib/types';
+import { GalleryPhoto, Hospital, PatientSessionProfile, User } from '@/lib/types';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 import { SheetModal } from './ui/SheetModal';
 
 interface LandingViewProps {
   galleryPhotos: GalleryPhoto[];
   onAuthenticated: (user: User) => Promise<void> | void;
+  onPatientAuthenticated: (patient: PatientSessionProfile) => Promise<void> | void;
 }
 
 const CURATED_PANCHAKARMA_SLIDES = [
@@ -57,7 +63,11 @@ const CURATED_PANCHAKARMA_SLIDES = [
   },
 ];
 
-export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps) {
+export function LandingView({
+  galleryPhotos,
+  onAuthenticated,
+  onPatientAuthenticated,
+}: LandingViewProps) {
   const slides = useMemo(() => {
     const customSlides = galleryPhotos.map((g) => ({
       id: g.id,
@@ -71,7 +81,7 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
   }, [galleryPhotos]);
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const [loginType, setLoginType] = useState<'user' | 'admin' | 'do'>('user');
+  const [loginType, setLoginType] = useState<'patient' | 'user' | 'admin' | 'do'>('user');
   const [mobile, setMobile] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -107,6 +117,15 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
     setError('');
     setLoading(true);
     try {
+      if (loginType === 'patient') {
+        const res = await loginPatientByMobile(mobile);
+        if (!res.patient) {
+          setError(res.error || 'No therapy record found for this mobile number');
+        } else {
+          await onPatientAuthenticated(res.patient);
+        }
+        return;
+      }
       const res = await loginWithMobileAndPin(mobile, pin, loginType);
       if (!res.user) {
         setError(res.error || 'Invalid Mobile Number or 4-Digit PIN');
@@ -241,24 +260,39 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
           </div>
         </section>
 
-        {/* Direct Sign In Card (User / Admin / DO) */}
+        {/* Direct Sign In Card (Patient / User / Admin / DO) */}
         <section className="ios-card p-5 space-y-4">
-          {/* 3-Tab Role Login Selector */}
-          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
+          {/* 4-Tab Role Login Selector */}
+          <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                setLoginType('patient');
+                setError('');
+              }}
+              className={`h-10 rounded-xl flex items-center justify-center gap-1 transition-all ${
+                loginType === 'patient'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <UserIcon className="w-3.5 h-3.5 text-teal-700" />
+              Patient
+            </button>
             <button
               type="button"
               onClick={() => {
                 setLoginType('user');
                 setError('');
               }}
-              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-10 rounded-xl flex items-center justify-center gap-1 transition-all ${
                 loginType === 'user'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5 text-teal-700" />
-              User
+              Staff
             </button>
             <button
               type="button"
@@ -266,7 +300,7 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
                 setLoginType('admin');
                 setError('');
               }}
-              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-10 rounded-xl flex items-center justify-center gap-1 transition-all ${
                 loginType === 'admin'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
@@ -281,14 +315,14 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
                 setLoginType('do');
                 setError('');
               }}
-              className={`h-10 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-10 rounded-xl flex items-center justify-center gap-1 transition-all ${
                 loginType === 'do'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <Users className="w-3.5 h-3.5 text-teal-700" />
-              DO Login
+              DO
             </button>
           </div>
 
@@ -302,24 +336,30 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                placeholder="10-Digit Mobile Number • मोबाइल नंबर"
+                placeholder={
+                  loginType === 'patient'
+                    ? 'Registered Patient Mobile • मरीज़ का मोबाइल'
+                    : '10-Digit Mobile Number • मोबाइल नंबर'
+                }
                 className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[14px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
               />
             </div>
 
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                required
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="4-Digit PIN • 4-अंकीय पिन"
-                className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[15px] tracking-[0.2em] font-bold text-slate-900 placeholder:tracking-normal placeholder:font-medium placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
-              />
-            </div>
+            {loginType !== 'patient' && (
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  required
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="4-Digit PIN • 4-अंकीय पिन"
+                  className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[15px] tracking-[0.2em] font-bold text-slate-900 placeholder:tracking-normal placeholder:font-medium placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
+                />
+              </div>
+            )}
 
             {error && (
               <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/70 rounded-xl px-3.5 py-2.5">
@@ -329,16 +369,23 @@ export function LandingView({ galleryPhotos, onAuthenticated }: LandingViewProps
 
             <button
               type="submit"
-              disabled={!supabaseReady || loading || mobile.length !== 10 || pin.length !== 4}
+              disabled={
+                !supabaseReady ||
+                loading ||
+                mobile.length !== 10 ||
+                (loginType !== 'patient' && pin.length !== 4)
+              }
               className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-[15px] flex items-center justify-center gap-2 transition-colors shadow-xs"
             >
               {loading
                 ? 'Signing In...'
-                : loginType === 'admin'
-                  ? 'Admin Sign In'
-                  : loginType === 'do'
-                    ? 'DO Sign In'
-                    : 'User Sign In'}
+                : loginType === 'patient'
+                  ? 'View My Therapy & Items'
+                  : loginType === 'admin'
+                    ? 'Admin Sign In'
+                    : loginType === 'do'
+                      ? 'DO Sign In'
+                      : 'Staff Sign In'}
               <ChevronRight className="w-4 h-4" />
             </button>
           </form>

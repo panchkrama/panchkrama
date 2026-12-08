@@ -4,38 +4,56 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   CalendarCheck,
+  Camera,
   Home,
   LogOut,
+  Megaphone,
+  MessageSquare,
   Settings,
   Stethoscope,
+  X,
 } from 'lucide-react';
 import {
   emptySnapshot,
+  getStoredPatientMobile,
   getStoredSessionUserId,
   isSupabaseConfigured,
   loadPublicLandingData,
   loadSnapshot,
+  setStoredPatientMobile,
   setStoredSessionUserId,
+  updateStaffOwnPhoto,
 } from '@/lib/store';
-import { GalleryPhoto, PanchkramDataSnapshot, User } from '@/lib/types';
+import { uploadAssetFile } from '@/lib/supabase/client';
+import {
+  GalleryPhoto,
+  PanchkramDataSnapshot,
+  PatientSessionProfile,
+  User,
+} from '@/lib/types';
 import { AdminView } from './AdminView';
 import { DoctorPortalView } from './DoctorPortalView';
 import { FloorPlannerView } from './FloorPlannerView';
 import { HomeDashboard } from './HomeDashboard';
 import { InstallAppBanner } from './InstallAppBanner';
 import { LandingView } from './LandingView';
+import { MessagesView } from './MessagesView';
+import { PatientPortalView } from './PatientPortalView';
 import { ReportsView } from './ReportsView';
+import { Avatar } from './ui/Avatar';
 import { PanchkramLogo } from './ui/PanchkramLogo';
 
-type NavTabId = 'home' | 'floor' | 'doctor' | 'reports' | 'admin';
+type NavTabId = 'home' | 'floor' | 'doctor' | 'chat' | 'reports' | 'admin';
 
 export function PanchkramApp() {
   const [snapshot, setSnapshot] = useState<PanchkramDataSnapshot>(emptySnapshot());
   const [publicGallery, setPublicGallery] = useState<GalleryPhoto[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [patientSession, setPatientSession] = useState<PatientSessionProfile | null>(null);
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [hospitalFilter, setHospitalFilter] = useState<string>('ALL_DISTRICT');
   const [adminSelectedHospitalId, setAdminSelectedHospitalId] = useState<string>('');
+  const [dismissedOrderIds, setDismissedOrderIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   const refreshData = useCallback(async () => {
@@ -63,19 +81,31 @@ export function PanchkramApp() {
 
     async function init() {
       try {
-        const savedId = getStoredSessionUserId();
-        if (savedId && isSupabaseConfigured()) {
+        const savedUserId = getStoredSessionUserId();
+        const savedPatientMobile = getStoredPatientMobile();
+        if ((savedUserId || savedPatientMobile) && isSupabaseConfigured()) {
           const data = await loadSnapshot();
           if (cancelled) return;
           setSnapshot(data);
           setPublicGallery(data.galleryPhotos);
-          const found = data.users.find((u) => u.id === savedId && u.is_active) ?? null;
-          setCurrentUser(found);
-          if (found) {
-            setHospitalFilter(
-              found.role === 'district_officer' ? 'ALL_DISTRICT' : found.hospital_id
-            );
-            setAdminSelectedHospitalId(found.hospital_id);
+          if (savedUserId) {
+            const found = data.users.find((u) => u.id === savedUserId && u.is_active) ?? null;
+            setCurrentUser(found);
+            if (found) {
+              setHospitalFilter(
+                found.role === 'district_officer' ? 'ALL_DISTRICT' : found.hospital_id
+              );
+              setAdminSelectedHospitalId(found.hospital_id);
+            }
+          } else if (savedPatientMobile) {
+            const ref = data.referrals.find((r) => r.patient_mobile === savedPatientMobile);
+            if (ref) {
+              setPatientSession({
+                mobile: savedPatientMobile,
+                patientName: ref.patient_name,
+                hospitalId: ref.hospital_id,
+              });
+            }
           }
         } else {
           const pub = await loadPublicLandingData();
@@ -83,7 +113,7 @@ export function PanchkramApp() {
           setPublicGallery(pub.galleryPhotos);
         }
       } catch {
-        // Keep clean public landing screen even if Supabase has transient error
+        // Keep clean public landing screen
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -96,18 +126,31 @@ export function PanchkramApp() {
   }, []);
 
   async function handleAuthenticated(user: User) {
+    setStoredPatientMobile(null);
+    setPatientSession(null);
     setStoredSessionUserId(user.id);
     await refreshData();
     setCurrentUser(user);
     setHospitalFilter(user.role === 'district_officer' ? 'ALL_DISTRICT' : user.hospital_id);
     setAdminSelectedHospitalId(user.hospital_id);
+    setDismissedOrderIds([]);
     if (user.role === 'therapist') setActiveTab('floor');
     else setActiveTab('home');
   }
 
-  async function handleLogout() {
+  async function handlePatientAuthenticated(patient: PatientSessionProfile) {
     setStoredSessionUserId(null);
     setCurrentUser(null);
+    setStoredPatientMobile(patient.mobile);
+    await refreshData();
+    setPatientSession(patient);
+  }
+
+  async function handleLogout() {
+    setStoredSessionUserId(null);
+    setStoredPatientMobile(null);
+    setCurrentUser(null);
+    setPatientSession(null);
     setActiveTab('home');
     try {
       const pub = await loadPublicLandingData();
@@ -117,23 +160,45 @@ export function PanchkramApp() {
     }
   }
 
+  async function handleOwnPhotoUpload(file: File) {
+    if (!currentUser) return;
+    const url = await uploadAssetFile('therapist-photos', file, `staff-${currentUser.id}`);
+    await updateStaffOwnPhoto(currentUser.id, url);
+    await refreshData();
+  }
+
+  const unreadChatCount = useMemo(() => {
+    if (!currentUser) return 0;
+    return snapshot.chatMessages.filter(
+      (m) => m.recipient_id === currentUser.id && !m.is_read
+    ).length;
+  }, [currentUser, snapshot.chatMessages]);
+
   const navTabs = useMemo(() => {
     if (!currentUser) return [];
-    const tabs: { id: NavTabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-      { id: 'home', label: 'Home', icon: Home },
-    ];
+    const tabs: {
+      id: NavTabId;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+    }[] = [{ id: 'home', label: 'Home', icon: Home }];
     if (currentUser.role !== 'doctor') {
       tabs.push({ id: 'floor', label: 'Floor', icon: CalendarCheck });
     }
-    if (currentUser.role === 'doctor' || currentUser.role === 'admin' || currentUser.role === 'incharge') {
+    if (
+      currentUser.role === 'doctor' ||
+      currentUser.role === 'admin' ||
+      currentUser.role === 'incharge'
+    ) {
       tabs.push({ id: 'doctor', label: 'Doctor', icon: Stethoscope });
     }
+    tabs.push({ id: 'chat', label: 'Chat', icon: MessageSquare, badge: unreadChatCount });
     tabs.push({ id: 'reports', label: 'Reports', icon: BarChart3 });
     if (currentUser.role === 'admin') {
       tabs.push({ id: 'admin', label: 'Admin', icon: Settings });
     }
     return tabs;
-  }, [currentUser]);
+  }, [currentUser, unreadChatCount]);
 
   if (loading) {
     return (
@@ -146,12 +211,26 @@ export function PanchkramApp() {
     );
   }
 
+  // Patient Portal View
+  if (patientSession) {
+    return (
+      <PatientPortalView
+        patient={patientSession}
+        snapshot={snapshot}
+        onRefresh={refreshData}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Unauthenticated Public Home + Direct Login
   if (!currentUser) {
     return (
       <>
         <LandingView
           galleryPhotos={publicGallery}
           onAuthenticated={handleAuthenticated}
+          onPatientAuthenticated={handlePatientAuthenticated}
         />
         <div className="fixed bottom-3 left-0 right-0 z-50 pointer-events-none">
           <div className="pointer-events-auto">
@@ -170,6 +249,15 @@ export function PanchkramApp() {
         : hospitalFilter;
 
   const userHospital = snapshot.hospitals.find((h) => h.id === effectiveHospitalId);
+
+  // Active DO Flash Orders for this Employee's District / Hospital
+  const activeDoOrders = snapshot.doOrders.filter(
+    (o) =>
+      o.is_active &&
+      !dismissedOrderIds.includes(o.id) &&
+      o.district.toLowerCase() === (userHospital?.district ?? '').toLowerCase() &&
+      (!o.hospital_id || o.hospital_id === effectiveHospitalId || currentUser.role === 'district_officer')
+  );
 
   const roleLabels: Record<User['role'], string> = {
     admin: 'Admin',
@@ -193,24 +281,85 @@ export function PanchkramApp() {
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-500">
                 <span className="text-teal-700">{roleLabels[currentUser.role]}</span>
                 <span>•</span>
-                <span>Supabase Live</span>
+                <span className="truncate">{currentUser.name}</span>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Sign Out"
-            className="h-9 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Sign Out</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Doctor / Therapist Self Photo Upload */}
+            <label
+              title="Update Profile Photo"
+              className="relative cursor-pointer group"
+            >
+              <Avatar name={currentUser.name} photoUrl={currentUser.photo_url} size="sm" />
+              <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-teal-700 text-white flex items-center justify-center shadow-xs">
+                <Camera className="w-2.5 h-2.5" />
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleOwnPhotoUpload(f);
+                }}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              className="h-9 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Exit</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Install as App Banner (when not already installed) */}
+      {/* Flashing DO Orders / Broadcast Directives at Top on Login */}
+      {activeDoOrders.length > 0 && (
+        <div className="w-full max-w-2xl mx-auto px-3.5 pt-3 space-y-2 no-print">
+          {activeDoOrders.map((order) => (
+            <div
+              key={order.id}
+              className="rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 p-[1.5px] shadow-sm"
+            >
+              <div className="rounded-[15px] bg-amber-50 px-3.5 py-2.5 flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 animate-pulse mt-0.5">
+                    <Megaphone className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
+                      DO ORDER • {order.title}
+                    </p>
+                    <p className="text-xs font-semibold text-slate-900 mt-0.5 leading-snug">
+                      {order.message}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Issued by {order.sender_name}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedOrderIds((prev) => [...prev, order.id])}
+                  aria-label="Dismiss order"
+                  className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Install as App Banner */}
       <InstallAppBanner />
 
       {/* Main Scrollable Content Area */}
@@ -247,6 +396,15 @@ export function PanchkramApp() {
           />
         )}
 
+        {activeTab === 'chat' && (
+          <MessagesView
+            user={currentUser}
+            snapshot={snapshot}
+            hospitalId={effectiveHospitalId}
+            onRefresh={refreshData}
+          />
+        )}
+
         {activeTab === 'reports' && (
           <ReportsView
             user={currentUser}
@@ -276,7 +434,7 @@ export function PanchkramApp() {
         aria-label="Primary Navigation"
         className="fixed bottom-0 left-0 right-0 z-40 backdrop-blur-xl bg-white/90 border-t border-black/[0.06] no-print"
       >
-        <div className="max-w-2xl mx-auto h-16 px-2 flex items-center justify-around">
+        <div className="max-w-2xl mx-auto h-16 px-1.5 flex items-center justify-around">
           {navTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -285,16 +443,21 @@ export function PanchkramApp() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                className={`relative flex-1 h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'text-teal-700' : 'text-slate-400 hover:text-slate-700'
                 }`}
               >
                 <div
-                  className={`px-3 py-1 rounded-full transition-colors ${
+                  className={`relative px-2.5 py-1 rounded-full transition-colors ${
                     active ? 'bg-teal-50' : ''
                   }`}
                 >
                   <Icon className="w-5 h-5 stroke-[1.9]" />
+                  {Boolean(tab.badge && tab.badge > 0) && (
+                    <span className="absolute -top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center">
+                      {tab.badge}
+                    </span>
+                  )}
                 </div>
                 <span className={`text-[10px] ${active ? 'font-bold' : 'font-medium'}`}>
                   {tab.label}

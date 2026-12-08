@@ -59,6 +59,11 @@ export interface TherapyMaster {
   is_active: boolean;
 }
 
+export interface RequiredItem {
+  name: string;
+  qty: string;
+}
+
 export interface PatientReferral {
   id: string;
   hospital_id: string;
@@ -76,6 +81,9 @@ export interface PatientReferral {
   payment_cleared: boolean;
   absent_count: number;
   status: ReferralStatus;
+  prescribed_oil?: string;
+  required_items?: RequiredItem[];
+  patient_instructions?: string;
   notes?: string;
   created_at: string;
 }
@@ -163,6 +171,39 @@ export interface HospitalTiming {
   close_time: string; // HH:mm
 }
 
+export interface ChatMessage {
+  id: string;
+  hospital_id: string;
+  sender_type: 'staff' | 'patient';
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  recipient_type: 'staff' | 'patient';
+  recipient_id: string;
+  referral_id?: string | null;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface DoOrder {
+  id: string;
+  district: string;
+  hospital_id?: string | null;
+  sender_id: string;
+  sender_name: string;
+  title: string;
+  message: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PatientSessionProfile {
+  mobile: string;
+  patientName: string;
+  hospitalId: string;
+}
+
 export interface PanchkramDataSnapshot {
   hospitals: Hospital[];
   users: User[];
@@ -174,4 +215,6 @@ export interface PanchkramDataSnapshot {
   auditLogs: AuditLog[];
   galleryPhotos: GalleryPhoto[];
   hospitalTimings: HospitalTiming[];
+  chatMessages: ChatMessage[];
+  doOrders: DoOrder[];
 }

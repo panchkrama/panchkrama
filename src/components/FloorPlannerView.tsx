@@ -9,6 +9,7 @@ import {
   Clock,
   IndianRupee,
   Lock,
+  PackageCheck,
   Pencil,
   Phone,
   Plus,
@@ -29,6 +30,7 @@ import {
   getRemainingPoolQuota,
   getTodayISO,
 } from '@/lib/engine';
+import { getSuggestedSamagriForTherapy } from '@/lib/panchakarma-items';
 import {
   adminEditPastSession,
   closeReferralCourse,
@@ -37,15 +39,18 @@ import {
   markSessionCompleted,
   planReferralSlots,
   recordSessionOrReferralPayment,
+  updateReferralSamagri,
 } from '@/lib/store';
 import {
   Gender,
   PanchkramDataSnapshot,
   PatientReferral,
   PaymentMode,
+  RequiredItem,
   TherapySession,
   User,
 } from '@/lib/types';
+import { SamagriFields } from './SamagriEditorSheet';
 import { SheetModal } from './ui/SheetModal';
 
 interface FloorPlannerViewProps {
@@ -96,7 +101,16 @@ export function FloorPlannerView({
   const [regDays, setRegDays] = useState('7');
   const [regStartDate, setRegStartDate] = useState(today);
   const [regSlotTime, setRegSlotTime] = useState('');
+  const [regOil, setRegOil] = useState('');
+  const [regItems, setRegItems] = useState<RequiredItem[]>([]);
+  const [regInstructions, setRegInstructions] = useState('');
   const [regError, setRegError] = useState('');
+
+  // Edit Samagri/Diet Sheet for an existing session's referral
+  const [editingSamagriRef, setEditingSamagriRef] = useState<PatientReferral | null>(null);
+  const [editOil, setEditOil] = useState('');
+  const [editItems, setEditItems] = useState<RequiredItem[]>([]);
+  const [editInstructions, setEditInstructions] = useState('');
 
   // Payment / Complete Sheet
   const [payingTarget, setPayingTarget] = useState<{
@@ -380,6 +394,9 @@ export function FloorPlannerView({
         start_date: regStartDate,
         slot_time: chosenSlot,
         auto_schedule: true,
+        prescribed_oil: regOil,
+        required_items: regItems,
+        patient_instructions: regInstructions,
       });
       await onRefresh();
       setRegisterOpen(false);
@@ -387,6 +404,9 @@ export function FloorPlannerView({
       setRegName('');
       setRegMobile('');
       setRegSlotTime('');
+      setRegOil('');
+      setRegItems([]);
+      setRegInstructions('');
       showToast(
         res.rolledOverToNextMonth ? 'warn' : 'ok',
         `${res.referral.patient_name} registered & scheduled (${formatSlotRangeDisplay(chosenSlot)}).`
@@ -976,6 +996,29 @@ export function FloorPlannerView({
                     </p>
                   )}
 
+                  {!isReadOnly && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100">
+                      <span className="text-slate-500 truncate">
+                        {ref.prescribed_oil
+                          ? `Oil: ${ref.prescribed_oil}`
+                          : `${ref.required_items?.length ?? 0} items tagged`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSamagriRef(ref);
+                          setEditOil(ref.prescribed_oil ?? '');
+                          setEditItems(ref.required_items ?? []);
+                          setEditInstructions(ref.patient_instructions ?? '');
+                        }}
+                        className="text-teal-700 font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <PackageCheck className="w-3.5 h-3.5" />
+                        Items &amp; Diet
+                      </button>
+                    </div>
+                  )}
+
                   {!isReadOnly && !lockedByPeer && ses.status === 'scheduled' && (
                     <div className="grid grid-cols-3 gap-2 pt-0.5">
                       <button
@@ -1189,6 +1232,9 @@ export function FloorPlannerView({
                   onClick={() => {
                     setRegTherapyId(t.id);
                     setRegSlotTime('');
+                    const sug = getSuggestedSamagriForTherapy(t.name);
+                    setRegOil(sug.defaultOil);
+                    setRegItems(sug.items);
                   }}
                   className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs ${
                     selectedRegTherapy?.id === t.id ? 'bg-teal-50 font-bold text-teal-950' : ''
@@ -1272,6 +1318,18 @@ export function FloorPlannerView({
             <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
               {regError}
             </div>
+          )}
+
+          {selectedRegTherapy && (
+            <SamagriFields
+              therapyName={selectedRegTherapy.name}
+              prescribedOil={regOil}
+              onChangeOil={setRegOil}
+              requiredItems={regItems}
+              onChangeItems={setRegItems}
+              instructions={regInstructions}
+              onChangeInstructions={setRegInstructions}
+            />
           )}
 
           <button
@@ -1579,6 +1637,47 @@ export function FloorPlannerView({
               className="w-full h-12 rounded-xl bg-slate-900 text-white font-bold text-sm"
             >
               Save Correction &amp; Write Audit Log
+            </button>
+          </form>
+        )}
+      </SheetModal>
+
+      {/* Edit Patient Oil, Items & Diet Sheet */}
+      <SheetModal
+        open={Boolean(editingSamagriRef)}
+        onClose={() => setEditingSamagriRef(null)}
+        title="Patient Samagri, Oil & Diet"
+        subtitle={editingSamagriRef?.patient_name}
+      >
+        {editingSamagriRef && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await updateReferralSamagri(editingSamagriRef.id, {
+                prescribed_oil: editOil,
+                required_items: editItems,
+                patient_instructions: editInstructions,
+              });
+              await onRefresh();
+              setEditingSamagriRef(null);
+              showToast('ok', 'Updated patient oil, items & diet instructions.');
+            }}
+            className="space-y-4"
+          >
+            <SamagriFields
+              therapyName={therapyMap.get(editingSamagriRef.therapy_id)?.name ?? ''}
+              prescribedOil={editOil}
+              onChangeOil={setEditOil}
+              requiredItems={editItems}
+              onChangeItems={setEditItems}
+              instructions={editInstructions}
+              onChangeInstructions={setEditInstructions}
+            />
+            <button
+              type="submit"
+              className="w-full h-12 rounded-xl bg-teal-700 text-white font-bold text-sm"
+            >
+              Save Samagri &amp; Diet Note
             </button>
           </form>
         )}
