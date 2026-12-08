@@ -15,9 +15,9 @@ const devanagariSans = Noto_Sans_Devanagari({
 });
 
 export const metadata: Metadata = {
-  title: "पंचक्रम (PanchKram) — AYUSH Hospital Management & Quota",
+  title: "पंचक्रम (PanchKram) — आयुष पंचकर्म मैनेजमेंट एंड कोटा",
   description:
-    "Mobile-first multi-tenant AYUSH Hospital Panchakarma scheduling, quota & billing PWA.",
+    "आयुष पंचकर्म मैनेजमेंट एंड कोटा — Mobile-first multi-tenant AYUSH Hospital Panchakarma scheduling, quota & billing PWA.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

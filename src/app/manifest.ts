@@ -5,7 +5,7 @@ export const dynamic = 'force-static';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'पंचक्रम (PanchKram) — AYUSH Hospital Panchakarma & Quota',
+    name: 'पंचक्रम — आयुष पंचकर्म मैनेजमेंट एंड कोटा',
     short_name: 'पंचक्रम',
     description:
       'Mobile-first multi-tenant AYUSH Hospital Panchakarma management, dynamic quota & billing PWA.',

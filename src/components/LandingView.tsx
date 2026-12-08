@@ -226,7 +226,7 @@ export function LandingView({
                 पंचक्रम <span className="font-semibold text-teal-800">PanchKram</span>
               </p>
               <p className="text-[10px] font-medium text-slate-500 mt-0.5">
-                AYUSH Panchakarma Portal
+                आयुष पंचकर्म मैनेजमेंट एंड कोटा
               </p>
             </div>
           </div>
