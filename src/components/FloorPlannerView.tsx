@@ -52,6 +52,7 @@ import {
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
 import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
+import { PatientMobileField } from './ui/PatientMobileField';
 import { SheetModal } from './ui/SheetModal';
 
 interface FloorPlannerViewProps {
@@ -1145,7 +1146,7 @@ export function FloorPlannerView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Gender *</label>
               <div className="grid grid-cols-2 gap-1.5">
@@ -1168,17 +1169,18 @@ export function FloorPlannerView({
                 ))}
               </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile</label>
-              <input
-                type="tel"
-                maxLength={10}
-                value={regMobile}
-                onChange={(e) => setRegMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                placeholder="98XXXXXXXX"
-                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-              />
-            </div>
+
+            <PatientMobileField
+              value={regMobile}
+              onChange={setRegMobile}
+              onAutoFillPatient={(info) => {
+                setRegName(info.patient_name);
+                setRegAge(String(info.age));
+                setRegGender(info.gender);
+                if (info.registration_no) setRegNo(info.registration_no);
+                setRegSlotTime('');
+              }}
+            />
           </div>
 
           {/* Referring Doctor Selector (from Admin-created Doctors with live Quota) */}
@@ -1359,7 +1361,12 @@ export function FloorPlannerView({
 
           <button
             type="submit"
-            disabled={busyId === 'register' || !activeRegDoctorId || (regPreview?.slots.length ?? 0) === 0}
+            disabled={
+              busyId === 'register' ||
+              !activeRegDoctorId ||
+              regMobile.length !== 10 ||
+              (regPreview?.slots.length ?? 0) === 0
+            }
             className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
           >
             {busyId === 'register' ? 'Booking...' : 'Register & Lock Time Slots'}

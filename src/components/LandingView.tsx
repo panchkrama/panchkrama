@@ -391,17 +391,30 @@ export function LandingView({
               <input
                 type="tel"
                 inputMode="numeric"
+                minLength={10}
                 maxLength={10}
+                pattern="\d{10}"
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder={
                   loginType === 'patient'
-                    ? 'Registered Patient Mobile • मरीज़ का मोबाइल'
+                    ? 'Registered Patient Mobile (10 Digits)'
                     : '10-Digit Mobile Number • मोबाइल नंबर'
                 }
-                className="w-full h-12 pl-10 pr-4 rounded-xl bg-slate-50 border border-slate-200/90 text-[14px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
+                className="w-full h-12 pl-10 pr-14 rounded-xl bg-slate-50 border border-slate-200/90 text-[14px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 transition-colors tabular-nums"
               />
+              {mobile.length > 0 && (
+                <span
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
+                    mobile.length === 10
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {mobile.length}/10
+                </span>
+              )}
             </div>
 
             {loginType !== 'patient' && (
@@ -550,13 +563,24 @@ export function LandingView({
               <input
                 type="tel"
                 inputMode="numeric"
+                minLength={10}
                 maxLength={10}
+                pattern="\d{10}"
                 required
                 value={adminMobile}
                 onChange={(e) => setAdminMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder="98XXXXXXXX"
                 className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums focus:bg-white focus:border-teal-600 focus:outline-none"
               />
+              {adminMobile.length > 0 && (
+                <span
+                  className={`text-[10px] font-bold mt-0.5 block ${
+                    adminMobile.length === 10 ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {adminMobile.length === 10 ? '10/10 digits ✓' : `${adminMobile.length}/10 digits`}
+                </span>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">

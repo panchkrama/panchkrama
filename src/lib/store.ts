@@ -304,6 +304,74 @@ export async function loginPatientByMobile(
   };
 }
 
+export interface PatientLastTherapySummary {
+  patient_name: string;
+  age: number;
+  gender: Gender;
+  registration_no: string;
+  therapy_name: string;
+  duration_minutes: number;
+  total_days: number;
+  status: string;
+  hospital_name: string;
+  first_date?: string;
+  last_date?: string;
+  completed_count: number;
+}
+
+export async function fetchPatientLastTherapyByMobile(
+  mobile: string
+): Promise<PatientLastTherapySummary | null> {
+  const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
+  if (cleanMobile.length !== 10 || !isSupabaseConfigured()) return null;
+
+  const client = getSupabaseClient();
+  const { data: refs } = await client
+    .from('patient_referrals')
+    .select('*')
+    .eq('patient_mobile', cleanMobile)
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (!refs || refs.length === 0) return null;
+  const latest = refs[0] as PatientReferral;
+
+  const [thRes, hRes, sRes] = await Promise.all([
+    client.from('therapies_master').select('name, duration_minutes').eq('id', latest.therapy_id).maybeSingle(),
+    client.from('hospitals').select('name').eq('id', latest.hospital_id).maybeSingle(),
+    client
+      .from('therapy_sessions')
+      .select('scheduled_date, status')
+      .eq('referral_id', latest.id)
+      .neq('status', 'cancelled')
+      .order('scheduled_date', { ascending: true }),
+  ]);
+
+  const sessions = (sRes.data ?? []) as { scheduled_date: string; status: string }[];
+  const completedDates = sessions
+    .filter((s) => s.status === 'completed')
+    .map((s) => s.scheduled_date);
+  const allDates = sessions.map((s) => s.scheduled_date);
+
+  return {
+    patient_name: latest.patient_name,
+    age: latest.age,
+    gender: latest.gender,
+    registration_no: latest.registration_no ?? '',
+    therapy_name: thRes.data?.name ?? 'Panchakarma Therapy',
+    duration_minutes: thRes.data?.duration_minutes ?? 30,
+    total_days: latest.total_days,
+    status: latest.status,
+    hospital_name: hRes.data?.name ?? 'AYUSH Hospital',
+    first_date: allDates[0] ?? latest.created_at.slice(0, 10),
+    last_date:
+      completedDates[completedDates.length - 1] ??
+      allDates[allDates.length - 1] ??
+      latest.created_at.slice(0, 10),
+    completed_count: completedDates.length,
+  };
+}
+
 export async function loginWithMobileAndPin(
   mobile: string,
   pin: string,
@@ -741,6 +809,11 @@ export async function createReferral(input: {
   patient_instructions?: string;
   notes?: string;
 }): Promise<{ referral: PatientReferral; quotaMonthUsed: string; rolledOverToNextMonth: boolean }> {
+  const cleanPatientMobile = input.patient_mobile.replace(/\D/g, '').slice(-10);
+  if (cleanPatientMobile.length !== 10) {
+    throw new Error('Enter a valid 10-digit Patient Mobile Number');
+  }
+
   const snap = await loadSnapshot();
   const settings = snap.settings.find((s) => s.hospital_id === input.hospital_id);
   const currentMonth = getMonthKey(input.start_date || getTodayISO());
@@ -791,7 +864,7 @@ export async function createReferral(input: {
     patient_name: input.patient_name.trim(),
     age: input.age,
     gender: input.gender,
-    patient_mobile: input.patient_mobile.trim(),
+    patient_mobile: cleanPatientMobile,
     doctor_id: input.doctor_id,
     therapy_id: input.therapy.id,
     total_days: input.total_days,

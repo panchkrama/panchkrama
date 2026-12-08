@@ -38,6 +38,7 @@ import {
 } from '@/lib/types';
 import { SamagriFields } from './SamagriEditorSheet';
 import { AnimatedCheckmark } from './ui/AnimatedCheckmark';
+import { PatientMobileField } from './ui/PatientMobileField';
 import { SheetModal } from './ui/SheetModal';
 
 interface DoctorPortalViewProps {
@@ -691,9 +692,11 @@ export function DoctorPortalView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Gender Pool *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Gender Pool *
+              </label>
               <div className="grid grid-cols-2 gap-1.5">
                 {(['male', 'female'] as const).map((g) => (
                   <button
@@ -711,19 +714,17 @@ export function DoctorPortalView({
                 ))}
               </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Patient Mobile
-              </label>
-              <input
-                type="tel"
-                maxLength={10}
-                value={patientMobile}
-                onChange={(e) => setPatientMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                placeholder="98XXXXXXXX"
-                className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-              />
-            </div>
+
+            <PatientMobileField
+              value={patientMobile}
+              onChange={setPatientMobile}
+              onAutoFillPatient={(info) => {
+                setPatientName(info.patient_name);
+                setAge(String(info.age));
+                setGender(info.gender);
+                if (info.registration_no) setRegistrationNo(info.registration_no);
+              }}
+            />
           </div>
 
           {/* Searchable 95-Therapy Selector */}
@@ -919,8 +920,8 @@ export function DoctorPortalView({
 
           <button
             type="submit"
-            disabled={submitting || !selectedTherapy}
-            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm"
+            disabled={submitting || !selectedTherapy || patientMobile.length !== 10}
+            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
           >
             {submitting ? 'Saving...' : 'Confirm Referral & Reserve Quota'}
           </button>

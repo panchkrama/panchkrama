@@ -1330,24 +1330,41 @@ export function AdminView({
           />
 
           <div className="grid grid-cols-2 gap-2.5">
-            <input
-              type="tel"
-              maxLength={10}
-              required
-              value={stMobile}
-              onChange={(e) => setStMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              placeholder="10-Digit Mobile *"
-              className="h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-            />
-            <input
-              type="text"
-              maxLength={4}
-              required
-              value={stPin}
-              onChange={(e) => setStPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="4-Digit PIN *"
-              className="h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
-            />
+            <div>
+              <input
+                type="tel"
+                inputMode="numeric"
+                minLength={10}
+                maxLength={10}
+                pattern="\d{10}"
+                required
+                value={stMobile}
+                onChange={(e) => setStMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-Digit Mobile *"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+              <span
+                className={`text-[10px] font-bold mt-0.5 block ${
+                  stMobile.length === 10 ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {stMobile.length === 10 ? '10/10 digits ✓' : `${stMobile.length}/10 digits`}
+              </span>
+            </div>
+            <div>
+              <input
+                type="text"
+                inputMode="numeric"
+                minLength={4}
+                maxLength={4}
+                pattern="\d{4}"
+                required
+                value={stPin}
+                onChange={(e) => setStPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="4-Digit PIN *"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
