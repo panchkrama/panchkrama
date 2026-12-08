@@ -2,15 +2,19 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   KeyRound,
   Lock,
   Phone,
   PlusCircle,
   ShieldCheck,
+  Sparkles,
   Upload,
   User as UserIcon,
   UserCheck,
@@ -242,72 +246,7 @@ export function LandingView({
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-4 pb-28 space-y-4">
-        {/* Airbnb-Style Auto-Sliding Panchakarma Photo Showcase */}
-        <section aria-label="Panchakarma Photo Showcase" className="relative">
-          <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] rounded-[24px] overflow-hidden shadow-[0_12px_36px_rgba(15,23,42,0.10)] bg-slate-200">
-            <img
-              key={currentSlide.id}
-              src={currentSlide.image_url}
-              alt={currentSlide.title}
-              className="w-full h-full object-cover transition-opacity duration-500"
-            />
-
-            {/* Soft bottom vignette */}
-            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
-
-            {/* Minimal Airbnb pill + title */}
-            <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-2">
-              <div>
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/90 backdrop-blur-md text-[10px] font-bold text-slate-900 mb-1">
-                  {currentSlide.tag}
-                </span>
-                <p className="text-[16px] font-extrabold text-white drop-shadow-sm">
-                  {currentSlide.title}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Previous photo"
-                  onClick={() =>
-                    setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length)
-                  }
-                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next photo"
-                  onClick={() => setActiveIndex((prev) => (prev + 1) % slides.length)}
-                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Subtle top pagination dots */}
-            <div className="absolute top-3 right-3.5 flex items-center gap-1 bg-black/30 backdrop-blur-md px-2 py-1 rounded-full">
-              {slides.map((s, idx) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-label={`Slide ${idx + 1}`}
-                  onClick={() => setActiveIndex(idx)}
-                  className={`h-1.5 rounded-full transition-all ${
-                    idx === activeIndex % slides.length
-                      ? 'w-4 bg-white'
-                      : 'w-1.5 bg-white/50'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        </section>
-
+      <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-3.5 pb-24 space-y-3.5">
         {/* Pending Approval Confirmation Banner */}
         {pendingApprovalMsg && (
           <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-emerald-950 flex items-start gap-2.5">
@@ -319,8 +258,8 @@ export function LandingView({
           </div>
         )}
 
-        {/* Direct Sign In Card (Patient / User / Admin / DO) */}
-        <section className="ios-card p-5 space-y-4">
+        {/* Top Priority: Direct Sign In Card (Patient / Staff / Admin / DAUO) */}
+        <section className="ios-card p-4 sm:p-5 space-y-3.5">
           {/* 4-Tab Role Login Selector */}
           <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-bold">
             <button
@@ -478,8 +417,130 @@ export function LandingView({
           </div>
         </section>
 
+        {/* Compact App Description & Basic Features Card */}
+        <section className="rounded-[20px] bg-white border border-slate-200/80 p-4 shadow-xs space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h1 className="text-[13px] font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                ऐप के बारे में • About PanchKram
+              </h1>
+              <p className="text-[12px] text-slate-600 leading-snug mt-1">
+                आयुष चिकित्सालयों में पंचकर्म कतार (Queue), डॉक्टर रेफरल, मासिक थेरेपी कोटा और मरीज़ की दैनिक स्लॉट बुकिंग को सरल बनाने वाला डिजिटल सिस्टम।
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <ClipboardList className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                रेफरल और कोटा
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                95+ थेरेपी, मासिक कोटा और पुराने मरीज़ का रिकॉर्ड।
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                स्लॉट और कतार
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                महीने के समय अनुसार स्लॉट बुकिंग, शून्य ओवरलैप।
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <UserIcon className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                मरीज़ पोर्टल
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                मोबाइल नंबर से सत्र प्रगति, तेल व पथ्य सूची देखें।
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-2.5">
+              <p className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                रिपोर्ट्स व DAUO
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                तारीख़ के अनुसार A4 PDF रिपोर्ट व आधिकारिक आदेश।
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Compact Airbnb-Style Auto-Sliding Panchakarma Photo Showcase */}
+        <section aria-label="Panchakarma Photo Showcase" className="relative">
+          <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] rounded-[22px] overflow-hidden shadow-[0_10px_30px_rgba(15,23,42,0.08)] bg-slate-200">
+            <img
+              key={currentSlide.id}
+              src={currentSlide.image_url}
+              alt={currentSlide.title}
+              className="w-full h-full object-cover transition-opacity duration-500"
+            />
+
+            {/* Soft bottom vignette */}
+            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/65 via-black/20 to-transparent" />
+
+            {/* Minimal Airbnb pill + title */}
+            <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/90 backdrop-blur-md text-[10px] font-bold text-slate-900 mb-1">
+                  {currentSlide.tag}
+                </span>
+                <p className="text-[15px] font-extrabold text-white drop-shadow-sm">
+                  {currentSlide.title}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Previous photo"
+                  onClick={() =>
+                    setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length)
+                  }
+                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next photo"
+                  onClick={() => setActiveIndex((prev) => (prev + 1) % slides.length)}
+                  className="w-8 h-8 rounded-full bg-white/85 backdrop-blur-md text-slate-900 flex items-center justify-center shadow-sm hover:bg-white"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Subtle top pagination dots */}
+            <div className="absolute top-3 right-3.5 flex items-center gap-1 bg-black/30 backdrop-blur-md px-2 py-1 rounded-full">
+              {slides.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-label={`Slide ${idx + 1}`}
+                  onClick={() => setActiveIndex(idx)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === activeIndex % slides.length
+                      ? 'w-4 bg-white'
+                      : 'w-1.5 bg-white/50'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Subtle Corner Super Admin Access Link */}
-        <div className="flex justify-end px-1 pt-1">
+        <div className="flex justify-end px-1 pt-0.5">
           <button
             type="button"
             onClick={() => {
