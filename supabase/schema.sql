@@ -254,6 +254,14 @@ ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_cat
 ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_performed_by_check CHECK (performed_by IN ('therapist', 'doctor', 'doctor_supervision'));
 ALTER TABLE global_therapies_catalog ADD CONSTRAINT global_therapies_catalog_duration_long_check CHECK (duration_minutes < 30 OR category = 'long');
 
+UPDATE therapies_master
+SET duration_minutes = 30
+WHERE category = 'long' AND duration_minutes IN (45, 60);
+
+UPDATE global_therapies_catalog
+SET duration_minutes = 30
+WHERE category = 'long' AND duration_minutes IN (45, 60);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_hospital_date ON therapy_sessions(hospital_id, scheduled_date, status);
 CREATE INDEX IF NOT EXISTS idx_sessions_referral ON therapy_sessions(referral_id, day_number);
 
