@@ -87,8 +87,10 @@ export interface SystemSettings {
   active_male_therapists: number;
   active_female_therapists: number;
   working_days_per_month: number;
-  long_per_therapist_per_day: number;
-  short_per_therapist_per_day: number;
+  daily_working_minutes_per_therapist: number;
+  transition_gap_minutes: number;
+  enable_max_long_cap: boolean;
+  max_long_therapies_per_therapist_per_day: number;
 }
 
 export interface Holiday {
@@ -148,7 +150,10 @@ export interface PatientReferral {
   doctor_id: string | null;
   created_by_user_id?: string | null;
   therapy_id: string;
+  therapy_ids?: string[];
   total_days: number;
+  daily_visit_minutes?: number;
+  total_course_minutes?: number;
   quota_month: string; // YYYY-MM
   total_fee: number;
   paid_fee: number;
@@ -171,6 +176,7 @@ export interface TherapySession {
   performed_by_user_id?: string | null;
   status: SessionStatus;
   slot_time?: string;
+  daily_visit_minutes?: number;
   daily_fee_amount: number;
   is_fee_paid: boolean;
   payment_mode: PaymentMode;
@@ -192,22 +198,23 @@ export interface AuditLog {
 }
 
 export interface PoolQuota {
-  totalCapacity: number;
-  perDoctorQuota: number;
-  usedByDoctor: number;
-  remainingForDoctor: number;
-  totalUsedHospital: number;
+  totalMinutesCapacity: number;
+  perDoctorMinutesQuota: number;
+  usedMinutesByDoctor: number;
+  remainingMinutesForDoctor: number;
+  totalUsedMinutesHospital: number;
+  dailyWorkingMinutesPerTherapist: number;
+  activeGenderTherapists: number;
 }
 
 export interface DoctorQuotaSummary {
   doctorId: string;
   doctorName: string;
   monthKey: string;
+  workingDaysInMonth: number;
   activeDoctorsCount: number;
-  maleLong: PoolQuota;
-  maleShort: PoolQuota;
-  femaleLong: PoolQuota;
-  femaleShort: PoolQuota;
+  malePool: PoolQuota;
+  femalePool: PoolQuota;
   doctorProceduresCount: number;
   totalReferredPatients: number;
 }

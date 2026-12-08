@@ -17,13 +17,16 @@ import {
   computeAvailableStartSlots,
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
-  findCompanionSlot,
+  computeVisitTimingBreakdown,
   findEarliestAvailableDateInMonth,
   formatDisplayDate,
+  formatMinutesAsHours,
   formatMonthLabel,
   getMonthKey,
   getNextMonthKey,
-  getRemainingPoolQuota,
+  getReferralTherapies,
+  getReferralVisitMinutes,
+  getRemainingGenderQuota,
   getTodayISO,
 } from '@/lib/engine';
 import {
@@ -79,10 +82,7 @@ export function DoctorPortalView({
   const [gender, setGender] = useState<Gender>('male');
   const [patientMobile, setPatientMobile] = useState('');
   const [therapySearch, setTherapySearch] = useState('');
-  const [selectedTherapyId, setSelectedTherapyId] = useState('');
-  const [addSecondTherapy, setAddSecondTherapy] = useState(false);
-  const [therapy2Search, setTherapy2Search] = useState('');
-  const [selectedTherapy2Id, setSelectedTherapy2Id] = useState('');
+  const [selectedTherapyIds, setSelectedTherapyIds] = useState<string[]>([]);
   const [totalDays, setTotalDays] = useState('7');
   const [startDate, setStartDate] = useState(today);
   const [autoSchedule, setAutoSchedule] = useState(true);
@@ -177,28 +177,47 @@ export function DoctorPortalView({
     );
   }, [hospitalTherapies, therapySearch]);
 
-  const selectedTherapy: TherapyMaster | undefined = useMemo(
-    () => hospitalTherapies.find((t) => t.id === selectedTherapyId) ?? hospitalTherapies[0],
-    [hospitalTherapies, selectedTherapyId]
+  const therapyMap = useMemo(
+    () => new Map(snapshot.therapies.map((t) => [t.id, t])),
+    [snapshot.therapies]
   );
 
+  const selectedTherapies: TherapyMaster[] = useMemo(() => {
+    const resolved = selectedTherapyIds
+      .map((id) => therapyMap.get(id))
+      .filter((t): t is TherapyMaster => Boolean(t));
+    if (resolved.length > 0) return resolved;
+    return hospitalTherapies[0] ? [hospitalTherapies[0]] : [];
+  }, [selectedTherapyIds, therapyMap, hospitalTherapies]);
+
+  const primaryTherapy = selectedTherapies[0];
   const requestedDays = Math.max(1, Number(totalDays) || 1);
 
-  const currentPool = selectedTherapy
-    ? getRemainingPoolQuota(quota, gender, selectedTherapy.category, selectedTherapy.performed_by)
-    : null;
+  const visitBreakdown = useMemo(
+    () => computeVisitTimingBreakdown(selectedTherapies, settings),
+    [selectedTherapies, settings]
+  );
+  const totalCourseMinutes = visitBreakdown.dailyVisitMinutes * requestedDays;
+  const totalCourseFee = Number((visitBreakdown.dailyFeeTotal * requestedDays).toFixed(2));
+
+  const currentPool = getRemainingGenderQuota(
+    quota,
+    gender,
+    visitBreakdown.hasTherapistWork
+  );
   const isCurrentMonthExhausted =
-    Boolean(currentPool) && currentPool!.remainingForDoctor < requestedDays;
+    Boolean(currentPool) && currentPool!.remainingMinutesForDoctor < totalCourseMinutes;
 
   const earliestNextMonthDate = useMemo(() => {
-    if (!selectedTherapy || selectedTherapy.performed_by === 'doctor' || !isCurrentMonthExhausted) {
+    if (!visitBreakdown.hasTherapistWork || !isCurrentMonthExhausted) {
       return null;
     }
     return findEarliestAvailableDateInMonth({
       monthKey: nextMonth,
       hospitalId,
       gender,
-      category: selectedTherapy.category as 'long' | 'short',
+      visitMinutes: visitBreakdown.dailyVisitMinutes,
+      visitLongCount: visitBreakdown.longCountInVisit,
       holidays: snapshot.holidays,
       settings,
       users: snapshot.users,
@@ -207,7 +226,9 @@ export function DoctorPortalView({
       therapies: snapshot.therapies,
     });
   }, [
-    selectedTherapy,
+    visitBreakdown.hasTherapistWork,
+    visitBreakdown.dailyVisitMinutes,
+    visitBreakdown.longCountInVisit,
     isCurrentMonthExhausted,
     nextMonth,
     hospitalId,
@@ -215,25 +236,6 @@ export function DoctorPortalView({
     snapshot,
     settings,
   ]);
-
-  const therapyMap = useMemo(
-    () => new Map(snapshot.therapies.map((t) => [t.id, t])),
-    [snapshot.therapies]
-  );
-
-  const selectedTherapy2 = useMemo(
-    () => (selectedTherapy2Id ? therapyMap.get(selectedTherapy2Id) : undefined),
-    [selectedTherapy2Id, therapyMap]
-  );
-
-  const filteredTherapies2 = useMemo(() => {
-    const q = therapy2Search.trim().toLowerCase();
-    const list = snapshot.therapies
-      .filter((t) => t.hospital_id === hospitalId && t.is_active)
-      .sort((a, b) => a.sr_no - b.sr_no);
-    if (!q) return list;
-    return list.filter((t) => t.name.toLowerCase().includes(q) || String(t.sr_no) === q);
-  }, [snapshot.therapies, hospitalId, therapy2Search]);
 
   const myReferrals = useMemo(
     () =>
@@ -246,32 +248,50 @@ export function DoctorPortalView({
   const doctorProcedureSessions = useMemo(() => {
     const myProcRefs = new Set(
       myReferrals
-        .filter((r) => therapyMap.get(r.therapy_id)?.performed_by === 'doctor')
+        .filter((r) =>
+          getReferralTherapies(r, therapyMap).some((t) => t.performed_by === 'doctor')
+        )
         .map((r) => r.id)
     );
     return snapshot.sessions.filter((s) => myProcRefs.has(s.referral_id));
   }, [myReferrals, therapyMap, snapshot.sessions]);
 
-  function handleSelectTherapy(t: TherapyMaster) {
-    setSelectedTherapyId(t.id);
-    const bp = getTherapyBlueprint(t.name, t);
-    setPrescribedOil(isNoneOil(bp.defaultOil) ? '' : bp.defaultOil);
-    setRequiredItems(bp.items);
-    if (t.performed_by === 'doctor' || t.name.toLowerCase().includes('full course')) {
-      setTotalDays('1');
-    } else if (totalDays === '1') {
-      setTotalDays('7');
-    }
+  function handleToggleTherapy(t: TherapyMaster) {
+    setSelectedTherapyIds((prev) => {
+      const base =
+        prev.length === 0 && hospitalTherapies[0] ? [hospitalTherapies[0].id] : prev;
+      const exists = base.includes(t.id);
+      const nextIds = exists
+        ? base.length > 1
+          ? base.filter((id) => id !== t.id)
+          : base
+        : [...base, t.id];
+
+      const nextList = nextIds
+        .map((id) => therapyMap.get(id))
+        .filter((x): x is TherapyMaster => Boolean(x));
+      if (nextList.length > 0) {
+        const first = nextList[0];
+        const bp = getTherapyBlueprint(first.name, first);
+        setPrescribedOil(isNoneOil(bp.defaultOil) ? '' : bp.defaultOil);
+        setRequiredItems(bp.items);
+        if (
+          nextList.every((x) => x.performed_by === 'doctor') ||
+          first.name.toLowerCase().includes('full course')
+        ) {
+          setTotalDays('1');
+        } else if (totalDays === '1' && !exists) {
+          setTotalDays('7');
+        }
+      }
+      return nextIds;
+    });
   }
 
   async function handleSubmitReferral(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedTherapy) return;
-    if (
-      activeTherapists.length === 0 &&
-      (selectedTherapy.performed_by !== 'doctor' ||
-        (addSecondTherapy && selectedTherapy2 && selectedTherapy2.performed_by !== 'doctor'))
-    ) {
+    if (selectedTherapies.length === 0) return;
+    if (activeTherapists.length === 0 && visitBreakdown.hasTherapistWork) {
       setFormError(
         'जब तक Admin कम से कम 1 सक्रिय Therapist ऐड नहीं करेगा, तब तक थेरेपिस्ट द्वारा की जाने वाली थेरेपी रेफर/शेड्यूल नहीं की जा सकती।'
       );
@@ -283,14 +303,15 @@ export function DoctorPortalView({
       const effectiveStart =
         isCurrentMonthExhausted && earliestNextMonthDate ? earliestNextMonthDate : startDate;
       let autoSlotTime = '';
-      if (autoSchedule && selectedTherapy.performed_by !== 'doctor') {
+      if (autoSchedule && visitBreakdown.hasTherapistWork) {
         const { dates } = computeConsecutiveWorkingDates({
           startDateISO: effectiveStart,
           totalDays: requestedDays,
           hospitalId,
           gender,
-          category: selectedTherapy.category,
-          performedBy: selectedTherapy.performed_by,
+          visitMinutes: visitBreakdown.dailyVisitMinutes,
+          visitLongCount: visitBreakdown.longCountInVisit,
+          performedBy: 'therapist',
           holidays: snapshot.holidays,
           settings,
           users: snapshot.users,
@@ -302,7 +323,7 @@ export function DoctorPortalView({
           dates,
           hospitalId,
           gender,
-          durationMinutes: selectedTherapy.duration_minutes,
+          durationMinutes: visitBreakdown.dailyVisitMinutes,
           patientMobile,
           hospitalTimings: snapshot.hospitalTimings,
           settings,
@@ -322,7 +343,7 @@ export function DoctorPortalView({
         patient_mobile: patientMobile,
         doctor_id: effectiveDoctor.id,
         created_by_user_id: user.id,
-        therapy: selectedTherapy,
+        therapies: selectedTherapies,
         total_days: requestedDays,
         start_date: effectiveStart,
         slot_time: autoSlotTime,
@@ -333,69 +354,6 @@ export function DoctorPortalView({
         notes,
       });
 
-      let companionSummary: WhatsAppDispatchPayload['companionTherapy'];
-      if (addSecondTherapy && selectedTherapy2) {
-        let companionSlotTime = '';
-        if (autoSchedule && selectedTherapy2.performed_by !== 'doctor') {
-          const { dates: d2 } = computeConsecutiveWorkingDates({
-            startDateISO: effectiveStart,
-            totalDays: requestedDays,
-            hospitalId,
-            gender,
-            category: selectedTherapy2.category,
-            performedBy: selectedTherapy2.performed_by,
-            holidays: snapshot.holidays,
-            settings,
-            users: snapshot.users,
-            sessions: snapshot.sessions,
-            referrals: snapshot.referrals,
-            therapies: snapshot.therapies,
-          });
-          const compSlot = findCompanionSlot({
-            primarySlotValue: autoSlotTime,
-            primaryDates: res.scheduledDates,
-            secondaryDates: d2,
-            secondaryDuration: selectedTherapy2.duration_minutes,
-            hospitalId,
-            gender,
-            patientMobile,
-            hospitalTimings: snapshot.hospitalTimings,
-            settings,
-            sessions: snapshot.sessions,
-            referrals: snapshot.referrals,
-            therapies: snapshot.therapies,
-          });
-          companionSlotTime = compSlot?.value ?? '';
-        }
-        const bp2 = getTherapyBlueprint(selectedTherapy2.name, selectedTherapy2);
-        const res2 = await createReferral({
-          hospital_id: hospitalId,
-          registration_no: registrationNo,
-          patient_name: patientName,
-          age: Number(age) || 35,
-          gender,
-          patient_mobile: patientMobile,
-          doctor_id: effectiveDoctor.id,
-          created_by_user_id: user.id,
-          therapy: selectedTherapy2,
-          total_days: requestedDays,
-          start_date: effectiveStart,
-          slot_time: companionSlotTime,
-          auto_schedule: autoSchedule,
-          prescribed_oil: isNoneOil(bp2.defaultOil) ? '' : bp2.defaultOil,
-          required_items: bp2.items,
-          patient_instructions: patientInstructions,
-          notes,
-        });
-        companionSummary = {
-          therapyName: selectedTherapy2.name,
-          durationMinutes: selectedTherapy2.duration_minutes,
-          totalDays: requestedDays,
-          scheduledDates: res2.scheduledDates,
-          slotTime: companionSlotTime,
-        };
-      }
-
       const hospObj = snapshot.hospitals.find((h) => h.id === hospitalId);
       setWaDispatch({
         hospitalName: hospObj?.name ?? 'PanchKram AYUSH Hospital',
@@ -404,8 +362,11 @@ export function DoctorPortalView({
         patientGender: res.referral.gender,
         patientMobile: res.referral.patient_mobile,
         registrationNo: res.referral.registration_no,
-        therapyName: selectedTherapy.name,
-        durationMinutes: selectedTherapy.duration_minutes,
+        therapyName: selectedTherapies.map((t) => t.name).join(' + '),
+        durationMinutes:
+          visitBreakdown.hasTherapistWork
+            ? visitBreakdown.dailyVisitMinutes
+            : selectedTherapies.reduce((s, t) => s + t.duration_minutes, 0),
         totalDays: requestedDays,
         scheduledDates: res.scheduledDates,
         slotTime: autoSlotTime,
@@ -415,27 +376,23 @@ export function DoctorPortalView({
         doctorName: effectiveDoctor.name,
         senderName: `Dr. ${effectiveDoctor.name}`,
         senderMobile: effectiveDoctor.mobile,
-        companionTherapy: companionSummary,
       });
       await onRefresh();
       setShowReferSheet(false);
       setRegistrationNo('');
       setPatientName('');
       setPatientMobile('');
-      setAddSecondTherapy(false);
-      setSelectedTherapy2Id('');
-      setTherapy2Search('');
+      setSelectedTherapyIds(hospitalTherapies[0] ? [hospitalTherapies[0].id] : []);
       setPrescribedOil('');
       setRequiredItems([]);
       setPatientInstructions('');
       setNotes('');
+      const comboLabel = selectedTherapies.map((t) => t.name).join(' + ');
       setToast({
         type: res.rolledOverToNextMonth ? 'warn' : 'ok',
-        msg: companionSummary
-          ? `${res.referral.patient_name} planned for ${selectedTherapy.name} + ${companionSummary.therapyName} (${requestedDays}d).`
-          : res.rolledOverToNextMonth
-            ? `Current month quota full — scheduled in Next Month (${formatMonthLabel(res.quotaMonthUsed)}).`
-            : `${res.referral.patient_name} planned for ${selectedTherapy.name} (${requestedDays}d).`,
+        msg: res.rolledOverToNextMonth
+          ? `Current month quota full — scheduled in Next Month (${formatMonthLabel(res.quotaMonthUsed)}).`
+          : `${res.referral.patient_name} planned for ${comboLabel} (${requestedDays}d).`,
       });
       setTimeout(() => setToast(null), 5000);
     } catch (err) {
@@ -460,9 +417,11 @@ export function DoctorPortalView({
     setTimeout(() => setToast(null), 4000);
   }
 
-  const nextPoolCheck = selectedTherapy
-    ? getRemainingPoolQuota(nextMonthQuota, gender, selectedTherapy.category, selectedTherapy.performed_by)
-    : null;
+  const nextPoolCheck = getRemainingGenderQuota(
+    nextMonthQuota,
+    gender,
+    visitBreakdown.hasTherapistWork
+  );
 
   return (
     <div className="space-y-4">
@@ -497,8 +456,8 @@ export function DoctorPortalView({
       <button
         type="button"
         onClick={() => {
-          if (!selectedTherapyId && hospitalTherapies[0]) {
-            setSelectedTherapyId(hospitalTherapies[0].id);
+          if (selectedTherapyIds.length === 0 && hospitalTherapies[0]) {
+            setSelectedTherapyIds([hospitalTherapies[0].id]);
           }
           setShowReferSheet(true);
         }}
@@ -508,7 +467,7 @@ export function DoctorPortalView({
         New Patient Therapy / Doctor Procedure
       </button>
 
-      {/* Doctor Monthly Quota Card */}
+      {/* Doctor Monthly Time-Bucket Quota Card */}
       <div className="ios-card p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
@@ -516,8 +475,8 @@ export function DoctorPortalView({
               {effectiveDoctor.name} • Quota ({formatMonthLabel(currentMonth)})
             </h3>
             <p className="text-[11px] text-slate-500">
-              Equal split across {quota.activeDoctorsCount} active doctors •{' '}
-              {settings?.working_days_per_month ?? 24} working days
+              Equal split across {quota.activeDoctorsCount} active doctors • Based on{' '}
+              <strong>{quota.workingDaysInMonth} working days</strong>
             </p>
           </div>
           <span className="text-[11px] font-bold text-teal-800 bg-teal-50 px-2.5 py-1 rounded-full">
@@ -525,22 +484,25 @@ export function DoctorPortalView({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {[
-            { title: 'Male Long', pool: quota.maleLong, tone: 'sky' },
-            { title: 'Male Short', pool: quota.maleShort, tone: 'sky' },
-            { title: 'Female Long', pool: quota.femaleLong, tone: 'pink' },
-            { title: 'Female Short', pool: quota.femaleShort, tone: 'pink' },
+            { title: 'Male Quota', pool: quota.malePool },
+            { title: 'Female Quota', pool: quota.femalePool },
           ].map((item) => {
             const pct =
-              item.pool.perDoctorQuota > 0
-                ? Math.min(100, Math.round((item.pool.usedByDoctor / item.pool.perDoctorQuota) * 100))
-                : 100;
-            const exhausted = item.pool.remainingForDoctor <= 0;
+              item.pool.perDoctorMinutesQuota > 0
+                ? Math.min(
+                    100,
+                    Math.round(
+                      (item.pool.remainingMinutesForDoctor / item.pool.perDoctorMinutesQuota) * 100
+                    )
+                  )
+                : 0;
+            const exhausted = item.pool.remainingMinutesForDoctor <= 0;
             return (
               <div
                 key={item.title}
-                className={`rounded-2xl p-3 border ${
+                className={`rounded-2xl p-3.5 border ${
                   exhausted
                     ? 'bg-rose-50/70 border-rose-200'
                     : 'bg-slate-50 border-slate-100'
@@ -548,19 +510,26 @@ export function DoctorPortalView({
               >
                 <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
                   <span>{item.title}</span>
-                  <span className="tabular-nums text-slate-400">
-                    Pool {item.pool.totalCapacity}÷{quota.activeDoctorsCount}
+                  <span className="tabular-nums text-slate-500">
+                    {item.pool.activeGenderTherapists} Th • Pool{' '}
+                    {formatMinutesAsHours(item.pool.totalMinutesCapacity)}÷{quota.activeDoctorsCount}
                   </span>
                 </div>
-                <p className="text-[17px] font-extrabold text-slate-900 tabular-nums mt-1">
-                  {item.pool.remainingForDoctor}
+                <p className="text-[18px] font-extrabold text-slate-900 tabular-nums mt-1">
+                  {formatMinutesAsHours(item.pool.remainingMinutesForDoctor)}{' '}
                   <span className="text-xs font-medium text-slate-500">
-                    /{item.pool.perDoctorQuota} left
+                    left / {formatMinutesAsHours(item.pool.perDoctorMinutesQuota)}
                   </span>
                 </p>
-                <div className="h-1.5 rounded-full bg-slate-200/80 mt-2 overflow-hidden">
+                <div className="h-2.5 rounded-full bg-slate-200/80 mt-2 overflow-hidden p-0.5">
                   <div
-                    className={`h-full rounded-full ${exhausted ? 'bg-rose-600' : 'bg-teal-600'}`}
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      exhausted
+                        ? 'bg-rose-600'
+                        : pct < 25
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-600'
+                    }`}
                     style={{ width: `${pct}%` }}
                   />
                 </div>
@@ -610,7 +579,8 @@ export function DoctorPortalView({
             </div>
           ) : (
             myReferrals.map((ref) => {
-              const th = therapyMap.get(ref.therapy_id);
+              const refTherapies = getReferralTherapies(ref, therapyMap);
+              const visitMins = getReferralVisitMinutes(ref, therapyMap, settings);
               const sessions = snapshot.sessions.filter((s) => s.referral_id === ref.id);
               const completed = sessions.filter((s) => s.status === 'completed').length;
               const pct = Math.min(100, Math.round((completed / Math.max(1, ref.total_days)) * 100));
@@ -629,6 +599,11 @@ export function DoctorPortalView({
                           {ref.age}
                           {ref.gender === 'male' ? 'M' : 'F'}
                         </span>
+                        {refTherapies.length > 1 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800">
+                            Combo ({refTherapies.length})
+                          </span>
+                        )}
                         {ref.absent_count > 0 && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                             {ref.absent_count}/3 Absent
@@ -636,7 +611,8 @@ export function DoctorPortalView({
                         )}
                       </div>
                       <p className="text-[13px] font-semibold text-teal-800 mt-0.5">
-                        {th?.name} • {th?.duration_minutes}m
+                        {refTherapies.map((t) => `${t.name} (${t.duration_minutes}m)`).join(' + ')}
+                        {visitMins > 0 ? ` • ${visitMins}m/day` : ''}
                       </p>
                       <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
                         Quota Month: {formatMonthLabel(ref.quota_month)} • Fee: ₹{ref.paid_fee}/₹
@@ -714,7 +690,9 @@ export function DoctorPortalView({
           ) : (
             doctorProcedureSessions.map((ses) => {
               const ref = snapshot.referrals.find((r) => r.id === ses.referral_id)!;
-              const th = therapyMap.get(ref.therapy_id)!;
+              const refTherapies = getReferralTherapies(ref, therapyMap);
+              const th =
+                refTherapies.find((t) => t.performed_by === 'doctor') ?? refTherapies[0];
               return (
                 <div key={ses.id} className="ios-card p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
@@ -723,10 +701,10 @@ export function DoctorPortalView({
                         {ref.patient_name} ({ref.age}
                         {ref.gender === 'male' ? 'M' : 'F'})
                       </h4>
-                      <p className="text-[13px] font-semibold text-teal-800">{th.name}</p>
+                      <p className="text-[13px] font-semibold text-teal-800">{th?.name}</p>
                       <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-1 tabular-nums">
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> {th.duration_minutes} mins
+                          <Clock className="w-3 h-3" /> {th?.duration_minutes ?? 15} mins
                         </span>
                         <span>{formatDisplayDate(ses.scheduled_date)}</span>
                         <span className="font-bold text-slate-700">₹{ses.daily_fee_amount}</span>
@@ -796,10 +774,10 @@ export function DoctorPortalView({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-600 tabular-nums pl-10">
-                  Used Quota: M-Long {docQ.maleLong.usedByDoctor}/{docQ.maleLong.perDoctorQuota} •
-                  M-Short {docQ.maleShort.usedByDoctor}/{docQ.maleShort.perDoctorQuota} • F-Long{' '}
-                  {docQ.femaleLong.usedByDoctor}/{docQ.femaleLong.perDoctorQuota} • F-Short{' '}
-                  {docQ.femaleShort.usedByDoctor}/{docQ.femaleShort.perDoctorQuota}
+                  Used Quota: Male {formatMinutesAsHours(docQ.malePool.usedMinutesByDoctor)}/
+                  {formatMinutesAsHours(docQ.malePool.perDoctorMinutesQuota)} • Female{' '}
+                  {formatMinutesAsHours(docQ.femalePool.usedMinutesByDoctor)}/
+                  {formatMinutesAsHours(docQ.femalePool.perDoctorMinutesQuota)}
                 </p>
               </div>
             );
@@ -890,41 +868,73 @@ export function DoctorPortalView({
             />
           </div>
 
-          {/* Searchable 95-Therapy Selector */}
+          {/* Multi-Therapy Combo Selector */}
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-600">
-              Select Therapy / Procedure ({hospitalTherapies.length} items) *
+              Select Therapies / Combo ({hospitalTherapies.length} items) *
             </label>
+            {selectedTherapies.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {selectedTherapies.map((st) => (
+                  <span
+                    key={st.id}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-900"
+                  >
+                    {st.name} ({st.duration_minutes}m)
+                    {selectedTherapies.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTherapy(st)}
+                        className="ml-0.5 text-rose-600 hover:text-rose-800"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={therapySearch}
                 onChange={(e) => setTherapySearch(e.target.value)}
-                placeholder="Search Abhyanga, Shirodhara, Agnikarma..."
+                placeholder="Search & tap multiple therapies (e.g. Abhyanga + Nasya)..."
                 className="w-full h-10 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
               />
             </div>
             <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
               {filteredTherapies.map((t) => {
-                const selected = selectedTherapy?.id === t.id;
+                const selected = selectedTherapies.some((x) => x.id === t.id);
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => handleSelectTherapy(t)}
+                    onClick={() => handleToggleTherapy(t)}
                     className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
                       selected ? 'bg-teal-50 text-teal-950 font-bold' : 'hover:bg-slate-50'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <p className="truncate">
-                        {t.sr_no}. {t.name}
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        {formatTherapyCategoryLabel(t.category)} •{' '}
-                        {formatPerformedByLabel(t.performed_by)} • {t.duration_minutes} mins
-                      </p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
+                          selected
+                            ? 'bg-teal-700 border-teal-700 text-white'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      >
+                        {selected ? '✓' : ''}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate">
+                          {t.sr_no}. {t.name}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {formatTherapyCategoryLabel(t.category)} •{' '}
+                          {formatPerformedByLabel(t.performed_by)} • {t.duration_minutes} mins
+                        </p>
+                      </div>
                     </div>
                     <span className="font-bold text-slate-800 tabular-nums shrink-0">
                       ₹{t.rate}
@@ -935,19 +945,25 @@ export function DoctorPortalView({
             </div>
           </div>
 
-          {selectedTherapy && (
+          {primaryTherapy && (
             <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between font-bold text-slate-800">
-                <span>{selectedTherapy.name}</span>
-                <span className="tabular-nums">
-                  ₹{selectedTherapy.rate} × {requestedDays}d = ₹
-                  {selectedTherapy.rate * requestedDays}
-                </span>
+              <div className="rounded-xl bg-teal-700 text-white px-3 py-2 text-[11px] font-bold flex flex-wrap items-center justify-between gap-1 tabular-nums">
+                {visitBreakdown.hasTherapistWork ? (
+                  <span>
+                    Daily Time: {visitBreakdown.dailyVisitMinutes}m (incl.{' '}
+                    {visitBreakdown.transitionMinutes}m gap) | Total Course:{' '}
+                    {formatMinutesAsHours(totalCourseMinutes)}
+                  </span>
+                ) : (
+                  <span>Doctor Procedure • 0 Therapist Mins</span>
+                )}
+                <span>Total Fee: ₹{totalCourseFee}</span>
               </div>
-              {selectedTherapy.performed_by === 'doctor' ? (
+
+              {!visitBreakdown.hasTherapistWork ? (
                 <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
                   <Stethoscope className="w-3.5 h-3.5" />
-                  Doctor-Performed Procedure: Logged directly in your case log (zero therapist quota used).
+                  Doctor-Performed Procedure: Logged directly in your case log (zero therapist minutes consumed).
                 </p>
               ) : isCurrentMonthExhausted ? (
                 <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900 space-y-1">
@@ -956,24 +972,26 @@ export function DoctorPortalView({
                     Current Month Quota Exhausted (कोटा पूर्ण)
                   </p>
                   <p>
-                    Remaining {gender} {selectedTherapy.category} quota this month:{' '}
-                    {currentPool?.remainingForDoctor ?? 0}. Automatically offering earliest available
-                    dates in <strong>{formatMonthLabel(nextMonth)}</strong> (
+                    Remaining {gender} time quota this month:{' '}
+                    <strong>{formatMinutesAsHours(currentPool?.remainingMinutesForDoctor ?? 0)}</strong>{' '}
+                    (needs {formatMinutesAsHours(totalCourseMinutes)}). Automatically offering earliest
+                    available date in <strong>{formatMonthLabel(nextMonth)}</strong> (
                     {earliestNextMonthDate ? formatDisplayDate(earliestNextMonthDate) : nextMonth},{' '}
-                    {nextPoolCheck?.remainingForDoctor ?? 0} slots left).
+                    {formatMinutesAsHours(nextPoolCheck?.remainingMinutesForDoctor ?? 0)} left).
                   </p>
                 </div>
               ) : (
                 <div className="space-y-1">
                   <p className="text-[11px] font-semibold text-teal-800 flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5" />
-                    Available Quota: {currentPool?.remainingForDoctor} sessions left in{' '}
+                    Available Quota:{' '}
+                    {formatMinutesAsHours(currentPool?.remainingMinutesForDoctor ?? 0)} left in{' '}
                     {formatMonthLabel(currentMonth)}.
                   </p>
-                  {selectedTherapy.performed_by === 'doctor_supervision' && (
+                  {selectedTherapies.some((t) => t.performed_by === 'doctor_supervision') && (
                     <p className="text-[11px] font-semibold text-indigo-800 flex items-center gap-1">
                       <Stethoscope className="w-3.5 h-3.5" />
-                      Performed under Doctor Supervision • डॉक्टर की देखरेख में
+                      Includes procedure under Doctor Supervision • डॉक्टर की देखरेख में
                     </p>
                   )}
                 </div>
@@ -1027,58 +1045,7 @@ export function DoctorPortalView({
             </div>
           </div>
 
-          {/* Optional 2nd Companion Therapy (e.g. 1 Long + 1 Short or 2 Short) */}
-          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <p className="text-xs font-bold text-slate-800">
-                  + Add 2nd Therapy for Same Patient (1 Long + 1 Short / 2 Short)
-                </p>
-                <p className="text-[10px] text-slate-500">
-                  साथ में दूसरी थेरेपी जोड़ें — बैक-टू-बैक टाइम स्लॉट और अलग काउंट होगा
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={addSecondTherapy}
-                onChange={(e) => setAddSecondTherapy(e.target.checked)}
-                className="w-4 h-4 accent-teal-700"
-              />
-            </label>
-            {addSecondTherapy && (
-              <div className="space-y-1.5 pt-1 border-t border-slate-200">
-                <input
-                  type="text"
-                  value={therapy2Search}
-                  onChange={(e) => setTherapy2Search(e.target.value)}
-                  placeholder="Search 2nd therapy (e.g. Nadi Sweda, Nasya, Januvasti)..."
-                  className="w-full h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs"
-                />
-                <div className="max-h-32 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                  {filteredTherapies2.map((t2) => {
-                    const active2 = selectedTherapy2?.id === t2.id;
-                    return (
-                      <button
-                        key={t2.id}
-                        type="button"
-                        onClick={() => setSelectedTherapy2Id(t2.id)}
-                        className={`w-full px-3 py-1.5 text-left flex items-center justify-between text-xs ${
-                          active2 ? 'bg-teal-50 text-teal-950 font-bold' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {t2.sr_no}. {t2.name} ({t2.category === 'long' ? 'Long' : 'Short'} • {t2.duration_minutes}m)
-                        </span>
-                        <span className="font-bold shrink-0 tabular-nums">₹{t2.rate}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {selectedTherapy && selectedTherapy.performed_by !== 'doctor' && (
+          {visitBreakdown.hasTherapistWork && (
             <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
               <div>
                 <p className="text-xs font-bold text-slate-800">
@@ -1097,10 +1064,10 @@ export function DoctorPortalView({
             </label>
           )}
 
-          {selectedTherapy && (
+          {primaryTherapy && (
             <SamagriFields
-              therapyName={selectedTherapy.name}
-              therapy={selectedTherapy}
+              therapyName={primaryTherapy.name}
+              therapy={primaryTherapy}
               prescribedOil={prescribedOil}
               onChangeOil={setPrescribedOil}
               requiredItems={requiredItems}
@@ -1139,7 +1106,7 @@ export function DoctorPortalView({
 
           <button
             type="submit"
-            disabled={submitting || !selectedTherapy || patientMobile.length !== 10}
+            disabled={submitting || selectedTherapies.length === 0 || patientMobile.length !== 10}
             className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm"
           >
             {submitting ? 'Saving...' : 'Confirm Referral & Reserve Quota'}

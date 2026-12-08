@@ -15,6 +15,8 @@ import {
   formatMonthLabel,
   formatSlotRangeDisplay,
   getMonthKey,
+  getReferralTherapies,
+  getReferralVisitMinutes,
   getTodayISO,
 } from '@/lib/engine';
 import { PanchkramDataSnapshot, User } from '@/lib/types';
@@ -140,7 +142,14 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
       const u = userMap.get(s.performed_by_user_id);
       if (!u || u.role !== 'therapist') continue;
       const ref = refMap.get(s.referral_id);
-      const th = ref ? therapyMap.get(ref.therapy_id) : undefined;
+      const refTherapies = ref ? getReferralTherapies(ref, therapyMap) : [];
+      const therapistList = refTherapies.filter((t) => t.performed_by !== 'doctor');
+      const visitMins =
+        typeof s.daily_visit_minutes === 'number' && s.daily_visit_minutes > 0
+          ? s.daily_visit_minutes
+          : ref
+            ? getReferralVisitMinutes(ref, therapyMap)
+            : 0;
       const prev = map.get(u.id) ?? {
         id: u.id,
         name: u.name,
@@ -154,9 +163,9 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
         id: u.id,
         name: u.name,
         sessions: prev.sessions + 1,
-        longCount: prev.longCount + (th?.category === 'long' ? 1 : 0),
-        shortCount: prev.shortCount + (th?.category === 'short' ? 1 : 0),
-        totalMinutes: prev.totalMinutes + (th?.duration_minutes ?? 0),
+        longCount: prev.longCount + therapistList.filter((t) => t.category === 'long').length,
+        shortCount: prev.shortCount + therapistList.filter((t) => t.category === 'short').length,
+        totalMinutes: prev.totalMinutes + visitMins,
         revenue: prev.revenue + s.daily_fee_amount,
       });
     }
@@ -170,20 +179,21 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
     for (const s of periodCompletedSessions) {
       const ref = refMap.get(s.referral_id);
       if (!ref) continue;
-      const th = therapyMap.get(ref.therapy_id);
-      if (!th) continue;
-      const prev = map.get(th.id) ?? {
-        name: th.name,
-        category: th.category,
-        sessions: 0,
-        revenue: 0,
-      };
-      map.set(th.id, {
-        name: th.name,
-        category: th.category,
-        sessions: prev.sessions + 1,
-        revenue: prev.revenue + s.daily_fee_amount,
-      });
+      const refTherapies = getReferralTherapies(ref, therapyMap);
+      for (const th of refTherapies) {
+        const prev = map.get(th.id) ?? {
+          name: th.name,
+          category: th.category,
+          sessions: 0,
+          revenue: 0,
+        };
+        map.set(th.id, {
+          name: th.name,
+          category: th.category,
+          sessions: prev.sessions + 1,
+          revenue: prev.revenue + th.rate,
+        });
+      }
     }
     return Array.from(map.values()).sort((a, b) => b.sessions - a.sessions);
   }, [periodCompletedSessions, refMap, therapyMap]);
@@ -344,7 +354,7 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
           ) : (
             <div className="divide-y divide-slate-100">
               {searchResults.map((r) => {
-                const th = therapyMap.get(r.therapy_id);
+                const refTherapies = getReferralTherapies(r, therapyMap);
                 const doc = r.doctor_id ? userMap.get(r.doctor_id) : undefined;
                 return (
                   <div key={r.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
@@ -355,7 +365,8 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
                         {r.registration_no ? `• Reg #${r.registration_no}` : ''}
                       </p>
                       <p className="text-teal-800 font-medium truncate">
-                        {th?.name} • {r.total_days}d • Ref: {doc?.name}
+                        {refTherapies.map((t) => t.name).join(' + ')} • {r.total_days}d • Ref:{' '}
+                        {doc?.name}
                       </p>
                     </div>
                     <div className="text-right shrink-0 tabular-nums">

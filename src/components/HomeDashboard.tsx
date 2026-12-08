@@ -16,9 +16,12 @@ import {
 import {
   computeDoctorQuota,
   computeEmployeeOfTheMonth,
+  computeMonthlyWorkingDays,
   computeTopTherapies,
+  formatMinutesAsHours,
   formatMonthLabel,
-  getDailyPoolCapacity,
+  getAddedTherapistCounts,
+  getDailyGenderMinutesCapacity,
   getMonthKey,
   getTodayISO,
 } from '@/lib/engine';
@@ -101,34 +104,24 @@ export function HomeDashboard({
     ? snapshot.settings.find((s) => s.hospital_id === scopedHospitalId)
     : undefined;
 
-  const maleLongDaily = getDailyPoolCapacity(
+  const maleDailyMinutes = getDailyGenderMinutesCapacity(
     activeSettings,
     'male',
-    'long',
     snapshot.users,
     scopedHospitalId
   );
-  const maleShortDaily = getDailyPoolCapacity(
-    activeSettings,
-    'male',
-    'short',
-    snapshot.users,
-    scopedHospitalId
-  );
-  const femaleLongDaily = getDailyPoolCapacity(
+  const femaleDailyMinutes = getDailyGenderMinutesCapacity(
     activeSettings,
     'female',
-    'long',
     snapshot.users,
     scopedHospitalId
   );
-  const femaleShortDaily = getDailyPoolCapacity(
-    activeSettings,
-    'female',
-    'short',
-    snapshot.users,
-    scopedHospitalId
-  );
+  const addedTherapists = scopedHospitalId
+    ? getAddedTherapistCounts(snapshot.users, scopedHospitalId)
+    : { male: 0, female: 0, total: 0 };
+  const monthWorkingDays = scopedHospitalId
+    ? computeMonthlyWorkingDays(monthKey, scopedHospitalId, snapshot.holidays).workingDays
+    : activeSettings?.working_days_per_month ?? 24;
 
   const doctorQuota =
     user.role === 'doctor'
@@ -344,10 +337,8 @@ export function HomeDashboard({
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             {[
-              { label: 'Male Long', pool: doctorQuota.maleLong },
-              { label: 'Male Short', pool: doctorQuota.maleShort },
-              { label: 'Female Long', pool: doctorQuota.femaleLong },
-              { label: 'Female Short', pool: doctorQuota.femaleShort },
+              { label: 'Male Quota', pool: doctorQuota.malePool },
+              { label: 'Female Quota', pool: doctorQuota.femalePool },
             ].map((item) => (
               <div
                 key={item.label}
@@ -355,9 +346,9 @@ export function HomeDashboard({
               >
                 <p className="text-[11px] font-semibold text-slate-500">{item.label}</p>
                 <p className="text-[15px] font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {item.pool.remainingForDoctor}{' '}
+                  {formatMinutesAsHours(item.pool.remainingMinutesForDoctor)}{' '}
                   <span className="text-xs font-medium text-slate-400">
-                    / {item.pool.perDoctorQuota} left
+                    / {formatMinutesAsHours(item.pool.perDoctorMinutesQuota)} left
                   </span>
                 </p>
               </div>
@@ -371,23 +362,27 @@ export function HomeDashboard({
         <div className="ios-card p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-[13px] font-bold text-slate-900">
-              Daily Therapist Capacity Pool ({activeSettings.working_days_per_month} days/mo)
+              Daily Therapist Time Pool ({monthWorkingDays} working days)
             </h3>
             <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-              {activeSettings.active_male_therapists}M + {activeSettings.active_female_therapists}F
+              {addedTherapists.male}M + {addedTherapists.female}F
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="rounded-xl bg-sky-50/70 border border-sky-100 px-3 py-2">
               <span className="font-semibold text-sky-900">Male Pool/Day</span>
               <p className="font-bold text-sky-950 tabular-nums mt-0.5">
-                {maleLongDaily} Long • {maleShortDaily} Short
+                {maleDailyMinutes > 0
+                  ? `${formatMinutesAsHours(maleDailyMinutes)} (${maleDailyMinutes}m)`
+                  : '0 mins (No Therapist)'}
               </p>
             </div>
             <div className="rounded-xl bg-pink-50/70 border border-pink-100 px-3 py-2">
               <span className="font-semibold text-pink-900">Female Pool/Day</span>
               <p className="font-bold text-pink-950 tabular-nums mt-0.5">
-                {femaleLongDaily} Long • {femaleShortDaily} Short
+                {femaleDailyMinutes > 0
+                  ? `${formatMinutesAsHours(femaleDailyMinutes)} (${femaleDailyMinutes}m)`
+                  : '0 mins (No Therapist)'}
               </p>
             </div>
           </div>

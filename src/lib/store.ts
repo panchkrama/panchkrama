@@ -3,11 +3,18 @@ import {
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
   computeMonthlyWorkingDays,
+  computeVisitTimingBreakdown,
+  DEFAULT_DAILY_WORKING_MINUTES,
+  DEFAULT_MAX_LONG_CAP,
+  DEFAULT_TRANSITION_GAP_MINUTES,
   findEarliestAvailableDateInMonth,
   getAddedTherapistCounts,
   getMonthKey,
   getNextMonthKey,
-  getRemainingPoolQuota,
+  getReferralLongCount,
+  getReferralTherapies,
+  getReferralVisitMinutes,
+  getRemainingGenderQuota,
   getTodayISO,
   isHolidayOrSunday,
 } from './engine';
@@ -106,7 +113,13 @@ export async function loadPatientSnapshot(mobile: string): Promise<PanchkramData
 
   const refIds = refs.map((r) => r.id);
   const hospIds = Array.from(new Set(refs.map((r) => r.hospital_id)));
-  const thIds = Array.from(new Set(refs.map((r) => r.therapy_id)));
+  const thIds = Array.from(
+    new Set(
+      refs.flatMap((r) =>
+        Array.isArray(r.therapy_ids) && r.therapy_ids.length > 0 ? r.therapy_ids : [r.therapy_id]
+      )
+    )
+  );
 
   const [hRes, uRes, thRes, sRes, cRes] = await Promise.all([
     client.from('hospitals').select('id, name, district, address, logo_url, created_at').in('id', hospIds),
@@ -491,8 +504,10 @@ export async function createHospitalAndAdmin(input: {
     active_female_therapists: 0,
     working_days_per_month: computeMonthlyWorkingDays(getMonthKey(getTodayISO()), hospitalId, [])
       .workingDays,
-    long_per_therapist_per_day: 5,
-    short_per_therapist_per_day: 5,
+    daily_working_minutes_per_therapist: DEFAULT_DAILY_WORKING_MINUTES,
+    transition_gap_minutes: DEFAULT_TRANSITION_GAP_MINUTES,
+    enable_max_long_cap: false,
+    max_long_therapies_per_therapist_per_day: DEFAULT_MAX_LONG_CAP,
   };
 
   const adminUser: User = {
@@ -591,8 +606,10 @@ export async function createHospitalByAdmin(input: {
     active_female_therapists: 0,
     working_days_per_month: computeMonthlyWorkingDays(getMonthKey(getTodayISO()), hospitalId, [])
       .workingDays,
-    long_per_therapist_per_day: 5,
-    short_per_therapist_per_day: 5,
+    daily_working_minutes_per_therapist: DEFAULT_DAILY_WORKING_MINUTES,
+    transition_gap_minutes: DEFAULT_TRANSITION_GAP_MINUTES,
+    enable_max_long_cap: false,
+    max_long_therapies_per_therapist_per_day: DEFAULT_MAX_LONG_CAP,
   };
 
   const { data: globalCatalog } = await client
@@ -664,11 +681,29 @@ export async function updateSystemSettings(
 ) {
   const safePatch = {
     ...patch,
-    ...(patch.long_per_therapist_per_day !== undefined
-      ? { long_per_therapist_per_day: Math.max(5, patch.long_per_therapist_per_day) }
+    ...(patch.daily_working_minutes_per_therapist !== undefined
+      ? {
+          daily_working_minutes_per_therapist: Math.max(
+            60,
+            Math.min(720, Math.round(patch.daily_working_minutes_per_therapist))
+          ),
+        }
       : {}),
-    ...(patch.short_per_therapist_per_day !== undefined
-      ? { short_per_therapist_per_day: Math.max(5, patch.short_per_therapist_per_day) }
+    ...(patch.transition_gap_minutes !== undefined
+      ? {
+          transition_gap_minutes: Math.max(
+            0,
+            Math.min(30, Math.round(patch.transition_gap_minutes))
+          ),
+        }
+      : {}),
+    ...(patch.max_long_therapies_per_therapist_per_day !== undefined
+      ? {
+          max_long_therapies_per_therapist_per_day: Math.max(
+            1,
+            Math.round(patch.max_long_therapies_per_therapist_per_day)
+          ),
+        }
       : {}),
   };
   const client = getSupabaseClient();
@@ -1255,7 +1290,8 @@ export async function createReferral(input: {
   patient_mobile: string;
   doctor_id: string;
   created_by_user_id?: string | null;
-  therapy: TherapyMaster;
+  therapy?: TherapyMaster;
+  therapies?: TherapyMaster[];
   total_days: number;
   start_date?: string;
   slot_time?: string;
@@ -1276,13 +1312,27 @@ export async function createReferral(input: {
     throw new Error('Enter a valid 10-digit Patient Mobile Number');
   }
 
+  const rawSelected =
+    input.therapies && input.therapies.length > 0
+      ? input.therapies
+      : input.therapy
+        ? [input.therapy]
+        : [];
+  if (rawSelected.length === 0) {
+    throw new Error('Select at least 1 therapy');
+  }
+
   const snap = await loadSnapshot();
   const settings = snap.settings.find((s) => s.hospital_id === input.hospital_id);
+  const breakdown = computeVisitTimingBreakdown(rawSelected, settings);
+  const primaryTherapy = breakdown.therapies[0];
+  const totalCourseMinutes = breakdown.dailyVisitMinutes * Math.max(1, input.total_days);
+
   const currentMonth = getMonthKey(input.start_date || getTodayISO());
   let targetMonth = currentMonth;
   let rolledOverToNextMonth = false;
 
-  if (input.therapy.performed_by !== 'doctor') {
+  if (breakdown.hasTherapistWork) {
     const addedTherapists = getAddedTherapistCounts(snap.users, input.hospital_id);
     if (addedTherapists.total === 0) {
       throw new Error(
@@ -1305,13 +1355,8 @@ export async function createReferral(input: {
       snap.therapies,
       snap.holidays
     );
-    const pool = getRemainingPoolQuota(
-      summary,
-      input.gender,
-      input.therapy.category,
-      input.therapy.performed_by
-    );
-    if (pool && pool.remainingForDoctor < input.total_days) {
+    const pool = getRemainingGenderQuota(summary, input.gender, true);
+    if (pool && pool.remainingMinutesForDoctor < totalCourseMinutes) {
       const nextMonth = getNextMonthKey(currentMonth);
       const nextSummary = computeDoctorQuota(
         input.hospital_id,
@@ -1323,15 +1368,10 @@ export async function createReferral(input: {
         snap.therapies,
         snap.holidays
       );
-      const nextPool = getRemainingPoolQuota(
-        nextSummary,
-        input.gender,
-        input.therapy.category,
-        input.therapy.performed_by
-      );
-      if (!nextPool || nextPool.remainingForDoctor < input.total_days) {
+      const nextPool = getRemainingGenderQuota(nextSummary, input.gender, true);
+      if (!nextPool || nextPool.remainingMinutesForDoctor < totalCourseMinutes) {
         throw new Error(
-          `Quota exhausted for both ${currentMonth} and ${nextMonth}. Available next month: ${nextPool?.remainingForDoctor ?? 0} sessions.`
+          `Quota exhausted for both ${currentMonth} and ${nextMonth}. Needs ${totalCourseMinutes}m, next month left: ${nextPool?.remainingMinutesForDoctor ?? 0}m.`
         );
       }
       targetMonth = nextMonth;
@@ -1339,8 +1379,8 @@ export async function createReferral(input: {
     }
   }
 
-  const totalFee = Number((input.therapy.rate * input.total_days).toFixed(2));
-  const isDoctorProc = input.therapy.performed_by === 'doctor';
+  const totalFee = Number((breakdown.dailyFeeTotal * Math.max(1, input.total_days)).toFixed(2));
+  const isPureDoctorProc = !breakdown.hasTherapistWork;
   const referralId = uuid();
 
   const referral: PatientReferral = {
@@ -1353,14 +1393,17 @@ export async function createReferral(input: {
     patient_mobile: cleanPatientMobile,
     doctor_id: input.doctor_id,
     created_by_user_id: input.created_by_user_id ?? null,
-    therapy_id: input.therapy.id,
-    total_days: input.total_days,
+    therapy_id: primaryTherapy.id,
+    therapy_ids: breakdown.therapies.map((t) => t.id),
+    total_days: Math.max(1, input.total_days),
+    daily_visit_minutes: breakdown.dailyVisitMinutes,
+    total_course_minutes: totalCourseMinutes,
     quota_month: targetMonth,
     total_fee: totalFee,
     paid_fee: 0,
     payment_cleared: totalFee === 0,
     absent_count: 0,
-    status: isDoctorProc || input.auto_schedule ? 'active' : 'pending_plan',
+    status: isPureDoctorProc || input.auto_schedule ? 'active' : 'pending_plan',
     prescribed_oil: input.prescribed_oil?.trim() ?? '',
     required_items: input.required_items ?? [],
     patient_instructions: input.patient_instructions?.trim() ?? '',
@@ -1369,9 +1412,9 @@ export async function createReferral(input: {
   };
 
   const newSessions: TherapySession[] = [];
-  if (isDoctorProc) {
+  if (isPureDoctorProc) {
     const procDate = input.start_date || getTodayISO();
-    for (let i = 1; i <= input.total_days; i++) {
+    for (let i = 1; i <= referral.total_days; i++) {
       newSessions.push({
         id: uuid(),
         hospital_id: input.hospital_id,
@@ -1380,8 +1423,9 @@ export async function createReferral(input: {
         scheduled_date: i === 1 ? procDate : addDaysISO(procDate, i - 1),
         performed_by_user_id: input.doctor_id,
         status: 'scheduled',
-        daily_fee_amount: input.therapy.rate,
-        is_fee_paid: input.therapy.rate === 0,
+        daily_visit_minutes: 0,
+        daily_fee_amount: breakdown.dailyFeeTotal,
+        is_fee_paid: breakdown.dailyFeeTotal === 0,
         payment_mode: 'none',
       });
     }
@@ -1391,7 +1435,8 @@ export async function createReferral(input: {
           monthKey: targetMonth,
           hospitalId: input.hospital_id,
           gender: input.gender,
-          category: input.therapy.category as 'long' | 'short',
+          visitMinutes: breakdown.dailyVisitMinutes,
+          visitLongCount: breakdown.longCountInVisit,
           holidays: snap.holidays,
           settings,
           sessions: snap.sessions,
@@ -1403,11 +1448,12 @@ export async function createReferral(input: {
 
     const { dates } = computeConsecutiveWorkingDates({
       startDateISO: startCandidate,
-      totalDays: input.total_days,
+      totalDays: referral.total_days,
       hospitalId: input.hospital_id,
       gender: input.gender,
-      category: input.therapy.category,
-      performedBy: input.therapy.performed_by,
+      visitMinutes: breakdown.dailyVisitMinutes,
+      visitLongCount: breakdown.longCountInVisit,
+      performedBy: 'therapist',
       holidays: snap.holidays,
       settings,
       sessions: snap.sessions,
@@ -1426,8 +1472,9 @@ export async function createReferral(input: {
         performed_by_user_id: null,
         status: 'scheduled',
         slot_time: input.slot_time ?? '',
-        daily_fee_amount: input.therapy.rate,
-        is_fee_paid: input.therapy.rate === 0,
+        daily_visit_minutes: breakdown.dailyVisitMinutes,
+        daily_fee_amount: breakdown.dailyFeeTotal,
+        is_fee_paid: breakdown.dailyFeeTotal === 0,
         payment_mode: 'none',
       });
     });
@@ -1436,6 +1483,18 @@ export async function createReferral(input: {
   const client = getSupabaseClient();
   const { error: rErr } = await client.from('patient_referrals').insert(referral);
   if (rErr) throw new Error(rErr.message);
+
+  if (breakdown.therapies.length > 0) {
+    await client.from('referral_therapies').insert(
+      breakdown.therapies.map((t, idx) => ({
+        id: uuid(),
+        referral_id: referralId,
+        therapy_id: t.id,
+        sort_order: idx,
+      }))
+    );
+  }
+
   if (newSessions.length > 0) {
     const { error: sErr } = await client.from('therapy_sessions').insert(newSessions);
     if (sErr) throw new Error(sErr.message);
@@ -1457,10 +1516,13 @@ export async function planReferralSlots(
   const snap = await loadSnapshot();
   const ref = snap.referrals.find((r) => r.id === referralId);
   if (!ref) throw new Error('Referral not found');
-  const therapy = snap.therapies.find((t) => t.id === ref.therapy_id);
-  if (!therapy) throw new Error('Therapy not found');
+  const thMap = new Map(snap.therapies.map((t) => [t.id, t]));
+  const refTherapies = getReferralTherapies(ref, thMap);
+  if (refTherapies.length === 0) throw new Error('Therapy not found');
   const settings = snap.settings.find((s) => s.hospital_id === ref.hospital_id);
-  if (therapy.performed_by !== 'doctor') {
+  const breakdown = computeVisitTimingBreakdown(refTherapies, settings);
+
+  if (breakdown.hasTherapistWork) {
     const addedTherapists = getAddedTherapistCounts(snap.users, ref.hospital_id);
     if (addedTherapists.total === 0) {
       throw new Error(
@@ -1484,8 +1546,9 @@ export async function planReferralSlots(
     totalDays: daysToPlan,
     hospitalId: ref.hospital_id,
     gender: ref.gender,
-    category: therapy.category,
-    performedBy: therapy.performed_by,
+    visitMinutes: breakdown.dailyVisitMinutes,
+    visitLongCount: breakdown.longCountInVisit,
+    performedBy: breakdown.hasTherapistWork ? 'therapist' : 'doctor',
     holidays: snap.holidays,
     settings,
     sessions: snap.sessions,
@@ -1495,7 +1558,7 @@ export async function planReferralSlots(
   });
 
   if (dates.length < daysToPlan) {
-    throw new Error('Not enough working slots available within the next 180 days.');
+    throw new Error('Not enough working time available within the next 180 days.');
   }
 
   const newSessions: TherapySession[] = dates.map((dt, idx) => ({
@@ -1507,8 +1570,9 @@ export async function planReferralSlots(
     performed_by_user_id: null,
     status: 'scheduled',
     slot_time: slotTime ?? '',
-    daily_fee_amount: therapy.rate,
-    is_fee_paid: therapy.rate === 0,
+    daily_visit_minutes: breakdown.dailyVisitMinutes,
+    daily_fee_amount: breakdown.dailyFeeTotal,
+    is_fee_paid: breakdown.dailyFeeTotal === 0,
     payment_mode: 'none',
   }));
 
@@ -1591,9 +1655,15 @@ export async function markSessionAbsent(
   if (!ses) throw new Error('Session not found');
   const ref = snap.referrals.find((r) => r.id === ses.referral_id);
   if (!ref) throw new Error('Referral not found');
-  const therapy = snap.therapies.find((t) => t.id === ref.therapy_id);
-  if (!therapy) throw new Error('Therapy not found');
+  const thMap = new Map(snap.therapies.map((t) => [t.id, t]));
+  const refTherapies = getReferralTherapies(ref, thMap);
+  if (refTherapies.length === 0) throw new Error('Therapy not found');
   const settings = snap.settings.find((s) => s.hospital_id === ref.hospital_id);
+  const visitMinutes =
+    typeof ses.daily_visit_minutes === 'number' && ses.daily_visit_minutes > 0
+      ? ses.daily_visit_minutes
+      : getReferralVisitMinutes(ref, thMap, settings);
+  const visitLongCount = getReferralLongCount(ref, thMap);
 
   const newAbsentCount = ref.absent_count + 1;
   const dropped = newAbsentCount >= 3;
@@ -1615,13 +1685,15 @@ export async function markSessionAbsent(
       totalDays: 1,
       hospitalId: ref.hospital_id,
       gender: ref.gender,
-      category: therapy.category,
-      performedBy: therapy.performed_by,
+      visitMinutes,
+      visitLongCount,
+      performedBy: visitMinutes > 0 ? 'therapist' : 'doctor',
       holidays: snap.holidays,
       settings,
       sessions: snap.sessions,
       referrals: snap.referrals,
       therapies: snap.therapies,
+      users: snap.users,
     });
     rescheduledTo = dates[0] ?? nextStart;
     rescheduledSession = {
@@ -1633,6 +1705,7 @@ export async function markSessionAbsent(
       performed_by_user_id: null,
       status: 'scheduled',
       slot_time: ses.slot_time ?? '',
+      daily_visit_minutes: visitMinutes,
       daily_fee_amount: ses.daily_fee_amount,
       is_fee_paid: ses.is_fee_paid,
       payment_mode: ses.payment_mode,

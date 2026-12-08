@@ -35,15 +35,17 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE INDEX IF NOT EXISTS idx_users_hospital_role ON users(hospital_id, role, is_active);
 
--- 3. SYSTEM SETTINGS (Per-Hospital Capacity & Quota Rules)
+-- 3. SYSTEM SETTINGS (Per-Hospital Dynamic Time-Bucket Capacity & Quota Rules)
 CREATE TABLE IF NOT EXISTS system_settings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   hospital_id UUID NOT NULL UNIQUE REFERENCES hospitals(id) ON DELETE CASCADE,
   active_male_therapists INTEGER NOT NULL DEFAULT 0 CHECK (active_male_therapists >= 0),
   active_female_therapists INTEGER NOT NULL DEFAULT 0 CHECK (active_female_therapists >= 0),
   working_days_per_month INTEGER NOT NULL DEFAULT 24 CHECK (working_days_per_month BETWEEN 1 AND 31),
-  long_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (long_per_therapist_per_day >= 1),
-  short_per_therapist_per_day INTEGER NOT NULL DEFAULT 5 CHECK (short_per_therapist_per_day >= 1),
+  daily_working_minutes_per_therapist INTEGER NOT NULL DEFAULT 360 CHECK (daily_working_minutes_per_therapist BETWEEN 60 AND 720),
+  transition_gap_minutes INTEGER NOT NULL DEFAULT 5 CHECK (transition_gap_minutes BETWEEN 0 AND 30),
+  enable_max_long_cap BOOLEAN NOT NULL DEFAULT false,
+  max_long_therapies_per_therapist_per_day INTEGER NOT NULL DEFAULT 8 CHECK (max_long_therapies_per_therapist_per_day >= 1),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -92,7 +94,10 @@ CREATE TABLE IF NOT EXISTS patient_referrals (
   doctor_id UUID REFERENCES users(id) ON DELETE SET NULL,
   created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   therapy_id UUID NOT NULL REFERENCES therapies_master(id),
+  therapy_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   total_days INTEGER NOT NULL DEFAULT 1 CHECK (total_days >= 1),
+  daily_visit_minutes INTEGER NOT NULL DEFAULT 35,
+  total_course_minutes INTEGER NOT NULL DEFAULT 35,
   quota_month TEXT NOT NULL, -- YYYY-MM
   total_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
   paid_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
@@ -119,6 +124,7 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   performed_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'absent', 'cancelled')),
   slot_time TEXT DEFAULT '',
+  daily_visit_minutes INTEGER NOT NULL DEFAULT 35,
   daily_fee_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
   is_fee_paid BOOLEAN NOT NULL DEFAULT false,
   payment_mode TEXT DEFAULT 'none' CHECK (payment_mode IN ('none', 'cash', 'upi', 'receipt')),
@@ -126,6 +132,16 @@ CREATE TABLE IF NOT EXISTS therapy_sessions (
   remarks TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 7B. REFERRAL THERAPIES (Join Table for Combo Visits)
+CREATE TABLE IF NOT EXISTS referral_therapies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  referral_id UUID NOT NULL REFERENCES patient_referrals(id) ON DELETE CASCADE,
+  therapy_id UUID NOT NULL REFERENCES therapies_master(id),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_referral_therapies_ref ON referral_therapies(referral_id, sort_order);
 
 -- 10. MONTH-WISE HOSPITAL OPERATING HOURS (Admin Controlled)
 CREATE TABLE IF NOT EXISTS hospital_timings (
@@ -279,6 +295,53 @@ ALTER TABLE patient_referrals ADD CONSTRAINT patient_referrals_doctor_id_fkey FO
 ALTER TABLE therapy_sessions DROP CONSTRAINT IF EXISTS therapy_sessions_performed_by_user_id_fkey;
 ALTER TABLE therapy_sessions ADD CONSTRAINT therapy_sessions_performed_by_user_id_fkey FOREIGN KEY (performed_by_user_id) REFERENCES users(id) ON DELETE SET NULL;
 
+-- Dynamic Time-Bucket & Combo Therapy Column Migrations
+ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS daily_working_minutes_per_therapist INTEGER NOT NULL DEFAULT 360;
+ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS transition_gap_minutes INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS enable_max_long_cap BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS max_long_therapies_per_therapist_per_day INTEGER NOT NULL DEFAULT 8;
+ALTER TABLE system_settings DROP COLUMN IF EXISTS long_per_therapist_per_day;
+ALTER TABLE system_settings DROP COLUMN IF EXISTS short_per_therapist_per_day;
+
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS therapy_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS daily_visit_minutes INTEGER NOT NULL DEFAULT 35;
+ALTER TABLE patient_referrals ADD COLUMN IF NOT EXISTS total_course_minutes INTEGER NOT NULL DEFAULT 35;
+ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS daily_visit_minutes INTEGER NOT NULL DEFAULT 35;
+
+-- Backfill existing legacy referrals/sessions with accurate minute calculations
+UPDATE patient_referrals pr
+SET
+  therapy_ids = CASE
+    WHEN jsonb_array_length(COALESCE(pr.therapy_ids, '[]'::jsonb)) = 0
+      THEN jsonb_build_array(pr.therapy_id::text)
+    ELSE pr.therapy_ids
+  END,
+  daily_visit_minutes = COALESCE((
+    SELECT CASE
+      WHEN tm.performed_by = 'doctor' THEN 0
+      ELSE tm.duration_minutes + COALESCE(ss.transition_gap_minutes, 5)
+    END
+    FROM therapies_master tm
+    LEFT JOIN system_settings ss ON ss.hospital_id = pr.hospital_id
+    WHERE tm.id = pr.therapy_id
+  ), pr.daily_visit_minutes),
+  total_course_minutes = COALESCE((
+    SELECT CASE
+      WHEN tm.performed_by = 'doctor' THEN 0
+      ELSE (tm.duration_minutes + COALESCE(ss.transition_gap_minutes, 5)) * pr.total_days
+    END
+    FROM therapies_master tm
+    LEFT JOIN system_settings ss ON ss.hospital_id = pr.hospital_id
+    WHERE tm.id = pr.therapy_id
+  ), pr.total_course_minutes)
+WHERE jsonb_array_length(COALESCE(pr.therapy_ids, '[]'::jsonb)) = 0;
+
+UPDATE therapy_sessions ts
+SET daily_visit_minutes = COALESCE((
+  SELECT pr.daily_visit_minutes FROM patient_referrals pr WHERE pr.id = ts.referral_id
+), 35)
+WHERE ts.daily_visit_minutes = 35;
+
 UPDATE system_settings ss
 SET
   active_male_therapists = COALESCE((
@@ -355,6 +418,7 @@ ALTER TABLE system_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE holidays ENABLE ROW LEVEL SECURITY;
 ALTER TABLE therapies_master ENABLE ROW LEVEL SECURITY;
 ALTER TABLE patient_referrals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referral_therapies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE therapy_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
@@ -387,6 +451,9 @@ CREATE POLICY "App access referrals" ON patient_referrals FOR ALL USING (true) W
 
 DROP POLICY IF EXISTS "App access sessions" ON therapy_sessions;
 CREATE POLICY "App access sessions" ON therapy_sessions FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "App access referral_therapies" ON referral_therapies;
+CREATE POLICY "App access referral_therapies" ON referral_therapies FOR ALL USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "App access audit_logs" ON audit_logs;
 CREATE POLICY "App access audit_logs" ON audit_logs FOR ALL USING (true) WITH CHECK (true);

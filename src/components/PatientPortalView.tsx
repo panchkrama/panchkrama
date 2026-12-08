@@ -14,7 +14,12 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { formatDisplayDate, formatSlotRangeDisplay } from '@/lib/engine';
+import {
+  formatDisplayDate,
+  formatSlotRangeDisplay,
+  getReferralTherapies,
+  getReferralVisitMinutes,
+} from '@/lib/engine';
 import {
   filterRealItems,
   getTherapyBlueprint,
@@ -181,7 +186,9 @@ export function PatientPortalView({
         {activeTab === 'my_plan' && (
           <div className="space-y-4">
             {myReferrals.map((ref) => {
-              const th = therapyMap.get(ref.therapy_id);
+              const refTherapies = getReferralTherapies(ref, therapyMap);
+              const th = refTherapies[0] ?? therapyMap.get(ref.therapy_id);
+              const visitMins = getReferralVisitMinutes(ref, therapyMap);
               const doc = ref.doctor_id ? userMap.get(ref.doctor_id) : undefined;
               const thumbUrl = getTherapyThumbnailUrl(th?.name ?? '', th?.image_url);
               const blueprint = getTherapyBlueprint(th?.name ?? '', th);
@@ -221,7 +228,9 @@ export function PatientPortalView({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <h2 className="text-[16px] font-extrabold text-slate-900 leading-snug">
-                              {th?.name}
+                              {refTherapies.length > 1
+                                ? refTherapies.map((t) => t.name).join(' + ')
+                                : th?.name}
                             </h2>
                             {ref.registration_no && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800">
@@ -230,7 +239,8 @@ export function PatientPortalView({
                             )}
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                            {th?.duration_minutes} mins/day • {ref.total_days} Days Course
+                            {visitMins > 0 ? `${visitMins} mins/day` : `${th?.duration_minutes} mins/day`} •{' '}
+                            {ref.total_days} Days Course
                           </p>
                         </div>
                       </div>

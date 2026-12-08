@@ -9,12 +9,26 @@ import {
   PerformedBy,
   PoolQuota,
   SystemSettings,
-  TherapyCategory,
   TherapyMaster,
   TherapySession,
   TopTherapyStat,
   User,
 } from './types';
+
+export const DEFAULT_DAILY_WORKING_MINUTES = 360; // 6 Hours per day
+export const DEFAULT_TRANSITION_GAP_MINUTES = 5; // 5 mins buffer once per patient visit
+export const DEFAULT_MAX_LONG_CAP = 8;
+
+export function getDailyWorkingMinutesPerTherapist(settings?: SystemSettings): number {
+  return Math.max(
+    60,
+    settings?.daily_working_minutes_per_therapist ?? DEFAULT_DAILY_WORKING_MINUTES
+  );
+}
+
+export function getTransitionGapMinutes(settings?: SystemSettings): number {
+  return Math.max(0, settings?.transition_gap_minutes ?? DEFAULT_TRANSITION_GAP_MINUTES);
+}
 
 export function formatDateISO(d: Date): string {
   const year = d.getFullYear();
@@ -140,10 +154,127 @@ export function getAddedTherapistCounts(
   return { male, female, total: male + female };
 }
 
-export function getDailyPoolCapacity(
+export interface VisitTimingBreakdown {
+  therapies: TherapyMaster[];
+  therapistTherapies: TherapyMaster[];
+  doctorOnlyTherapies: TherapyMaster[];
+  rawTherapistMinutes: number;
+  transitionMinutes: number;
+  dailyVisitMinutes: number;
+  longCountInVisit: number;
+  shortCountInVisit: number;
+  dailyFeeTotal: number;
+  hasTherapistWork: boolean;
+}
+
+/**
+ * Computes visit duration and fee across 1 or more therapies in a patient visit.
+ * Transition gap (+5 mins default) is added ONLY ONCE per visit (not per therapy),
+ * and ONLY if at least one therapist-administered therapy is present.
+ */
+export function computeVisitTimingBreakdown(
+  selectedTherapies: TherapyMaster[],
+  settings?: SystemSettings
+): VisitTimingBreakdown {
+  const uniqueMap = new Map<string, TherapyMaster>();
+  for (const t of selectedTherapies) {
+    if (t && !uniqueMap.has(t.id)) {
+      uniqueMap.set(t.id, t);
+    }
+  }
+  const therapies = Array.from(uniqueMap.values());
+  const therapistTherapies = therapies.filter((t) => t.performed_by !== 'doctor');
+  const doctorOnlyTherapies = therapies.filter((t) => t.performed_by === 'doctor');
+
+  const rawTherapistMinutes = therapistTherapies.reduce(
+    (sum, t) => sum + Math.max(1, Number(t.duration_minutes) || 0),
+    0
+  );
+  const transitionMinutes =
+    therapistTherapies.length > 0 ? getTransitionGapMinutes(settings) : 0;
+  const dailyVisitMinutes = rawTherapistMinutes + transitionMinutes;
+
+  const longCountInVisit = therapistTherapies.filter((t) => t.category === 'long').length;
+  const shortCountInVisit = therapistTherapies.filter((t) => t.category === 'short').length;
+  const dailyFeeTotal = Number(
+    therapies.reduce((sum, t) => sum + Math.max(0, Number(t.rate) || 0), 0).toFixed(2)
+  );
+
+  return {
+    therapies,
+    therapistTherapies,
+    doctorOnlyTherapies,
+    rawTherapistMinutes,
+    transitionMinutes,
+    dailyVisitMinutes,
+    longCountInVisit,
+    shortCountInVisit,
+    dailyFeeTotal,
+    hasTherapistWork: therapistTherapies.length > 0,
+  };
+}
+
+export function getReferralTherapies(
+  ref: PatientReferral,
+  thMap: Map<string, TherapyMaster>
+): TherapyMaster[] {
+  const rawIds =
+    Array.isArray(ref.therapy_ids) && ref.therapy_ids.length > 0
+      ? ref.therapy_ids
+      : [ref.therapy_id];
+  const seen = new Set<string>();
+  const list: TherapyMaster[] = [];
+  for (const id of rawIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const th = thMap.get(id);
+    if (th) list.push(th);
+  }
+  return list;
+}
+
+export function getReferralVisitMinutes(
+  ref: PatientReferral,
+  thMap: Map<string, TherapyMaster>,
+  settings?: SystemSettings
+): number {
+  const therapies = getReferralTherapies(ref, thMap);
+  if (therapies.length === 0) {
+    return Math.max(0, ref.daily_visit_minutes ?? 0);
+  }
+  const hasTherapist = therapies.some((t) => t.performed_by !== 'doctor');
+  if (!hasTherapist) return 0;
+  if (typeof ref.daily_visit_minutes === 'number' && ref.daily_visit_minutes > 0) {
+    return ref.daily_visit_minutes;
+  }
+  return computeVisitTimingBreakdown(therapies, settings).dailyVisitMinutes;
+}
+
+export function getReferralTotalCourseMinutes(
+  ref: PatientReferral,
+  thMap: Map<string, TherapyMaster>,
+  settings?: SystemSettings
+): number {
+  const visitMins = getReferralVisitMinutes(ref, thMap, settings);
+  if (visitMins === 0) return 0;
+  if (typeof ref.total_course_minutes === 'number' && ref.total_course_minutes > 0) {
+    return ref.total_course_minutes;
+  }
+  return visitMins * Math.max(1, ref.total_days);
+}
+
+export function getReferralLongCount(
+  ref: PatientReferral,
+  thMap: Map<string, TherapyMaster>
+): number {
+  return getReferralTherapies(ref, thMap).filter(
+    (t) => t.performed_by !== 'doctor' && t.category === 'long'
+  ).length;
+}
+
+export function getDailyGenderMinutesCapacity(
   settings: SystemSettings | undefined,
   gender: Gender,
-  category: 'long' | 'short',
   users?: User[],
   hospitalId?: string
 ): number {
@@ -154,11 +285,7 @@ export function getDailyPoolCapacity(
         ? settings?.active_male_therapists ?? 0
         : settings?.active_female_therapists ?? 0;
   if (therapists <= 0) return 0;
-  const perTherapist =
-    category === 'long'
-      ? Math.max(5, settings?.long_per_therapist_per_day ?? 5)
-      : Math.max(5, settings?.short_per_therapist_per_day ?? 5);
-  return Math.max(0, therapists * perTherapist);
+  return therapists * getDailyWorkingMinutesPerTherapist(settings);
 }
 
 export function computeDoctorQuota(
@@ -176,9 +303,14 @@ export function computeDoctorQuota(
     (u) => u.hospital_id === hospitalId && u.role === 'doctor' && u.is_active
   );
   const activeDoctorsCount = Math.max(1, activeDoctors.length);
-  const workingDays = computeMonthlyWorkingDays(monthKey, hospitalId, holidays).workingDays;
+  const workingDaysInMonth = computeMonthlyWorkingDays(
+    monthKey,
+    hospitalId,
+    holidays
+  ).workingDays;
+  const dailyWorkingMinutesPerTherapist = getDailyWorkingMinutesPerTherapist(settings);
 
-  const therapyMap = new Map(therapies.map((t) => [t.id, t]));
+  const thMap = new Map(therapies.map((t) => [t.id, t]));
   const hospitalMonthReferrals = referrals.filter(
     (r) =>
       r.hospital_id === hospitalId &&
@@ -186,85 +318,211 @@ export function computeDoctorQuota(
       r.status !== 'dropped_absent'
   );
 
-  const buildPool = (gender: Gender, category: 'long' | 'short'): PoolQuota => {
-    const dailyCap = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
-    const totalCapacity = dailyCap * workingDays;
-    const perDoctorQuota = Math.floor(totalCapacity / activeDoctorsCount);
+  const buildGenderPool = (gender: Gender): PoolQuota => {
+    const activeGenderTherapists = getAddedTherapistCounts(users, hospitalId)[gender];
+    const totalMinutesCapacity =
+      activeGenderTherapists * dailyWorkingMinutesPerTherapist * workingDaysInMonth;
+    const perDoctorMinutesQuota = Math.floor(totalMinutesCapacity / activeDoctorsCount);
 
     const matchingRefs = hospitalMonthReferrals.filter((r) => {
-      const t = therapyMap.get(r.therapy_id);
-      return t && t.performed_by !== 'doctor' && t.category === category && r.gender === gender;
+      if (r.gender !== gender) return false;
+      return getReferralVisitMinutes(r, thMap, settings) > 0;
     });
 
-    const totalUsedHospital = matchingRefs.reduce((sum, r) => sum + r.total_days, 0);
-    const usedByDoctor = matchingRefs
+    const totalUsedMinutesHospital = matchingRefs.reduce(
+      (sum, r) => sum + getReferralTotalCourseMinutes(r, thMap, settings),
+      0
+    );
+    const usedMinutesByDoctor = matchingRefs
       .filter((r) => r.doctor_id === doctorId)
-      .reduce((sum, r) => sum + r.total_days, 0);
+      .reduce((sum, r) => sum + getReferralTotalCourseMinutes(r, thMap, settings), 0);
 
     return {
-      totalCapacity,
-      perDoctorQuota,
-      usedByDoctor,
-      remainingForDoctor: Math.max(0, perDoctorQuota - usedByDoctor),
-      totalUsedHospital,
+      totalMinutesCapacity,
+      perDoctorMinutesQuota,
+      usedMinutesByDoctor,
+      remainingMinutesForDoctor: Math.max(0, perDoctorMinutesQuota - usedMinutesByDoctor),
+      totalUsedMinutesHospital,
+      dailyWorkingMinutesPerTherapist,
+      activeGenderTherapists,
     };
   };
 
   const docRefs = referrals.filter(
     (r) => r.hospital_id === hospitalId && r.doctor_id === doctorId && r.quota_month === monthKey
   );
-  const doctorProceduresCount = docRefs.filter((r) => {
-    const t = therapyMap.get(r.therapy_id);
-    return t?.performed_by === 'doctor';
-  }).length;
+  const doctorProceduresCount = docRefs.filter((r) =>
+    getReferralTherapies(r, thMap).some((t) => t.performed_by === 'doctor')
+  ).length;
 
   return {
     doctorId,
     doctorName: doctor?.name ?? 'Doctor',
     monthKey,
+    workingDaysInMonth,
     activeDoctorsCount,
-    maleLong: buildPool('male', 'long'),
-    maleShort: buildPool('male', 'short'),
-    femaleLong: buildPool('female', 'long'),
-    femaleShort: buildPool('female', 'short'),
+    malePool: buildGenderPool('male'),
+    femalePool: buildGenderPool('female'),
     doctorProceduresCount,
     totalReferredPatients: docRefs.length,
   };
 }
 
-export function getRemainingPoolQuota(
+export function getRemainingGenderQuota(
   summary: DoctorQuotaSummary,
   gender: Gender,
-  category: TherapyCategory,
-  performedBy: PerformedBy = 'therapist'
+  hasTherapistWork: boolean = true
 ): PoolQuota | null {
-  if (performedBy === 'doctor') return null;
-  if (gender === 'male' && category === 'long') return summary.maleLong;
-  if (gender === 'male' && category === 'short') return summary.maleShort;
-  if (gender === 'female' && category === 'long') return summary.femaleLong;
-  return summary.femaleShort;
+  if (!hasTherapistWork) return null;
+  return gender === 'male' ? summary.malePool : summary.femalePool;
 }
 
-export function getBookedSlotCountForDate(
-  dateISO: string,
-  hospitalId: string,
-  gender: Gender,
-  category: 'long' | 'short',
-  sessions: TherapySession[],
-  referrals: PatientReferral[],
-  therapies: TherapyMaster[]
-): number {
+export interface DailyGenderBucketStatus {
+  activeTherapists: number;
+  totalMinutes: number;
+  bookedMinutes: number;
+  freeMinutes: number;
+  bookedVisitsCount: number;
+  bookedLongCount: number;
+  maxLongCapTotal: number | null;
+}
+
+export function getDailyGenderBucketStatus(params: {
+  dateISO: string;
+  hospitalId: string;
+  gender: Gender;
+  settings: SystemSettings | undefined;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+  users?: User[];
+}): DailyGenderBucketStatus {
+  const { dateISO, hospitalId, gender, settings, sessions, referrals, therapies, users } = params;
   const refMap = new Map(referrals.map((r) => [r.id, r]));
   const thMap = new Map(therapies.map((t) => [t.id, t]));
-  return sessions.filter((s) => {
-    if (s.hospital_id !== hospitalId) return false;
-    if (s.scheduled_date !== dateISO) return false;
-    if (s.status !== 'scheduled' && s.status !== 'completed') return false;
+
+  const activeTherapists =
+    users && hospitalId
+      ? getAddedTherapistCounts(users, hospitalId)[gender]
+      : gender === 'male'
+        ? settings?.active_male_therapists ?? 0
+        : settings?.active_female_therapists ?? 0;
+
+  const dailyMinsPerTh = getDailyWorkingMinutesPerTherapist(settings);
+  const totalMinutes = Math.max(0, activeTherapists * dailyMinsPerTh);
+
+  let bookedMinutes = 0;
+  let bookedVisitsCount = 0;
+  let bookedLongCount = 0;
+
+  for (const s of sessions) {
+    if (s.hospital_id !== hospitalId || s.scheduled_date !== dateISO) continue;
+    if (s.status !== 'scheduled' && s.status !== 'completed') continue;
     const ref = refMap.get(s.referral_id);
-    if (!ref || ref.gender !== gender) return false;
-    const th = thMap.get(ref.therapy_id);
-    return th && th.performed_by !== 'doctor' && th.category === category;
-  }).length;
+    if (!ref || ref.gender !== gender) continue;
+    const visitMins =
+      typeof s.daily_visit_minutes === 'number' && s.daily_visit_minutes > 0
+        ? s.daily_visit_minutes
+        : getReferralVisitMinutes(ref, thMap, settings);
+    if (visitMins <= 0) continue;
+
+    bookedMinutes += visitMins;
+    bookedVisitsCount++;
+    bookedLongCount += getReferralLongCount(ref, thMap);
+  }
+
+  const maxLongCapTotal = settings?.enable_max_long_cap
+    ? activeTherapists *
+      Math.max(1, settings.max_long_therapies_per_therapist_per_day ?? DEFAULT_MAX_LONG_CAP)
+    : null;
+
+  return {
+    activeTherapists,
+    totalMinutes,
+    bookedMinutes,
+    freeMinutes: Math.max(0, totalMinutes - bookedMinutes),
+    bookedVisitsCount,
+    bookedLongCount,
+    maxLongCapTotal,
+  };
+}
+
+export function canFitVisitOnDate(params: {
+  dateISO: string;
+  hospitalId: string;
+  gender: Gender;
+  visitMinutes: number;
+  visitLongCount?: number;
+  holidays: Holiday[];
+  settings: SystemSettings | undefined;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+  users?: User[];
+}): { ok: boolean; reason?: string; status?: DailyGenderBucketStatus } {
+  const {
+    dateISO,
+    hospitalId,
+    gender,
+    visitMinutes,
+    visitLongCount = 0,
+    holidays,
+    settings,
+    sessions,
+    referrals,
+    therapies,
+    users,
+  } = params;
+
+  const holidayCheck = isHolidayOrSunday(dateISO, holidays, hospitalId);
+  if (holidayCheck.blocked) {
+    return { ok: false, reason: holidayCheck.reason };
+  }
+
+  const status = getDailyGenderBucketStatus({
+    dateISO,
+    hospitalId,
+    gender,
+    settings,
+    sessions,
+    referrals,
+    therapies,
+    users,
+  });
+
+  if (visitMinutes <= 0) {
+    return { ok: true, status };
+  }
+
+  if (status.totalMinutes <= 0) {
+    return {
+      ok: false,
+      reason: `0 active ${gender} therapists added (0 mins available)`,
+      status,
+    };
+  }
+
+  if (status.freeMinutes < visitMinutes) {
+    return {
+      ok: false,
+      reason: `${gender === 'male' ? 'Male' : 'Female'} time full (${status.bookedMinutes}/${status.totalMinutes}m booked, needs ${visitMinutes}m)`,
+      status,
+    };
+  }
+
+  if (
+    status.maxLongCapTotal !== null &&
+    visitLongCount > 0 &&
+    status.bookedLongCount + visitLongCount > status.maxLongCapTotal
+  ) {
+    return {
+      ok: false,
+      reason: `Daily Long therapy safety cap reached (${status.bookedLongCount}/${status.maxLongCapTotal} long therapies)`,
+      status,
+    };
+  }
+
+  return { ok: true, status };
 }
 
 export function computeConsecutiveWorkingDates(params: {
@@ -272,8 +530,9 @@ export function computeConsecutiveWorkingDates(params: {
   totalDays: number;
   hospitalId: string;
   gender: Gender;
-  category: TherapyCategory;
-  performedBy: PerformedBy;
+  visitMinutes: number;
+  visitLongCount?: number;
+  performedBy?: PerformedBy;
   holidays: Holiday[];
   settings: SystemSettings | undefined;
   sessions: TherapySession[];
@@ -286,8 +545,9 @@ export function computeConsecutiveWorkingDates(params: {
     totalDays,
     hospitalId,
     gender,
-    category,
-    performedBy,
+    visitMinutes,
+    visitLongCount = 0,
+    performedBy = 'therapist',
     holidays,
     settings,
     sessions,
@@ -303,35 +563,40 @@ export function computeConsecutiveWorkingDates(params: {
 
   while (dates.length < totalDays && guard < 180) {
     guard++;
-    const holidayCheck = isHolidayOrSunday(cursor, holidays, hospitalId);
-    if (holidayCheck.blocked) {
-      if (skippedNotes.length < 6) {
-        skippedNotes.push(`${formatDisplayDate(cursor)}: ${holidayCheck.reason}`);
-      }
-      cursor = addDaysISO(cursor, 1);
-      continue;
-    }
-
-    if (performedBy !== 'doctor' && (category === 'long' || category === 'short')) {
-      const cap = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
-      const booked = getBookedSlotCountForDate(
-        cursor,
-        hospitalId,
-        gender,
-        category,
-        sessions,
-        referrals,
-        therapies
-      );
-      if (cap <= 0 || booked >= cap) {
+    if (performedBy === 'doctor' || visitMinutes <= 0) {
+      const hCheck = isHolidayOrSunday(cursor, holidays, hospitalId);
+      if (hCheck.blocked) {
         if (skippedNotes.length < 6) {
-          skippedNotes.push(
-            `${formatDisplayDate(cursor)}: ${gender === 'male' ? 'Male' : 'Female'} ${category} pool full (${booked}/${cap})`
-          );
+          skippedNotes.push(`${formatDisplayDate(cursor)}: ${hCheck.reason}`);
         }
         cursor = addDaysISO(cursor, 1);
         continue;
       }
+      dates.push(cursor);
+      cursor = addDaysISO(cursor, 1);
+      continue;
+    }
+
+    const fit = canFitVisitOnDate({
+      dateISO: cursor,
+      hospitalId,
+      gender,
+      visitMinutes,
+      visitLongCount,
+      holidays,
+      settings,
+      sessions,
+      referrals,
+      therapies,
+      users,
+    });
+
+    if (!fit.ok) {
+      if (skippedNotes.length < 6 && fit.reason) {
+        skippedNotes.push(`${formatDisplayDate(cursor)}: ${fit.reason}`);
+      }
+      cursor = addDaysISO(cursor, 1);
+      continue;
     }
 
     dates.push(cursor);
@@ -345,7 +610,8 @@ export function findEarliestAvailableDateInMonth(params: {
   monthKey: string;
   hospitalId: string;
   gender: Gender;
-  category: 'long' | 'short';
+  visitMinutes: number;
+  visitLongCount?: number;
   holidays: Holiday[];
   settings: SystemSettings | undefined;
   sessions: TherapySession[];
@@ -353,7 +619,19 @@ export function findEarliestAvailableDateInMonth(params: {
   therapies: TherapyMaster[];
   users?: User[];
 }): string {
-  const { monthKey, hospitalId, gender, category, holidays, settings, sessions, referrals, therapies, users } = params;
+  const {
+    monthKey,
+    hospitalId,
+    gender,
+    visitMinutes,
+    visitLongCount = 0,
+    holidays,
+    settings,
+    sessions,
+    referrals,
+    therapies,
+    users,
+  } = params;
   const firstDay = `${monthKey}-01`;
   const today = getTodayISO();
   const start = firstDay < today ? today : firstDay;
@@ -362,8 +640,9 @@ export function findEarliestAvailableDateInMonth(params: {
     totalDays: 1,
     hospitalId,
     gender,
-    category,
-    performedBy: 'therapist',
+    visitMinutes,
+    visitLongCount,
+    performedBy: visitMinutes > 0 ? 'therapist' : 'doctor',
     holidays,
     settings,
     sessions,
@@ -375,7 +654,7 @@ export function findEarliestAvailableDateInMonth(params: {
 }
 
 export function computeEmployeeOfTheMonth(params: {
-  hospitalId?: string; // undefined = across district hospitals passed in
+  hospitalId?: string;
   hospitals: Hospital[];
   users: User[];
   referrals: PatientReferral[];
@@ -403,7 +682,12 @@ export function computeEmployeeOfTheMonth(params: {
 
       const prev = map.get(thUser.id) ?? { revenue: 0, count: 0 };
       const ref = refMap.get(s.referral_id);
-      const fee = s.daily_fee_amount > 0 ? s.daily_fee_amount : (ref ? ref.total_fee / Math.max(1, ref.total_days) : 0);
+      const fee =
+        s.daily_fee_amount > 0
+          ? s.daily_fee_amount
+          : ref
+            ? ref.total_fee / Math.max(1, ref.total_days)
+            : 0;
       map.set(thUser.id, {
         revenue: prev.revenue + fee,
         count: prev.count + 1,
@@ -469,14 +753,15 @@ export function computeTopTherapies(params: {
     if (!s.scheduled_date.startsWith(monthKey)) continue;
     const ref = refMap.get(s.referral_id);
     if (!ref) continue;
-    const th = thMap.get(ref.therapy_id);
-    if (!th) continue;
-    const prev = counts.get(th.id) ?? { therapy: th, count: 0, revenue: 0 };
-    counts.set(th.id, {
-      therapy: th,
-      count: prev.count + 1,
-      revenue: prev.revenue + s.daily_fee_amount,
-    });
+    const refTherapies = getReferralTherapies(ref, thMap);
+    for (const th of refTherapies) {
+      const prev = counts.get(th.id) ?? { therapy: th, count: 0, revenue: 0 };
+      counts.set(th.id, {
+        therapy: th,
+        count: prev.count + 1,
+        revenue: prev.revenue + th.rate,
+      });
+    }
   }
 
   const list = Array.from(counts.values()).sort(
@@ -540,16 +825,11 @@ export function getHospitalHoursForMonth(
     return { openTime: custom.open_time, closeTime: custom.close_time, isCustom: true };
   }
   const monthNum = Number(monthKey.split('-')[1] || 1);
-  // March (3) through September (9): 08:00 to 14:00; Oct-Feb: 09:00 to 15:00
   if (monthNum >= 3 && monthNum <= 9) {
     return { openTime: '08:00', closeTime: '14:00', isCustom: false };
   }
   return { openTime: '09:00', closeTime: '15:00', isCustom: false };
 }
-
-export const THERAPIST_MIN_LONG_PER_DAY = 5;
-export const THERAPIST_MIN_SHORT_PER_DAY = 5;
-export const THERAPIST_TARGET_MINUTES_PER_DAY = 360; // 6 Hours per day
 
 export function formatMinutesAsHours(mins: number): string {
   const safe = Math.max(0, Math.round(mins));
@@ -563,15 +843,19 @@ export function formatMinutesAsHours(mins: number): string {
 export interface HospitalDailyWorkload {
   dateISO: string;
   activeTherapistsCount: number;
+  dailyWorkingMinutesPerTherapist: number;
+  plannedVisitsCount: number;
+  completedVisitsCount: number;
   plannedLongCount: number;
   plannedShortCount: number;
   completedLongCount: number;
   completedShortCount: number;
   totalPlannedMinutes: number;
   totalCompletedMinutes: number;
-  targetLongPerDay: number;
-  targetShortPerDay: number;
   targetMinutesPerDay: number;
+  freeMinutesRemaining: number;
+  enableMaxLongCap: boolean;
+  maxLongCapTotal: number | null;
 }
 
 export function computeHospitalDailyWorkload(params: {
@@ -587,20 +871,14 @@ export function computeHospitalDailyWorkload(params: {
   const refMap = new Map(referrals.map((r) => [r.id, r]));
   const thMap = new Map(therapies.map((t) => [t.id, t]));
 
-  const activeTherapistUsers = users.filter(
+  const activeTherapistsCount = users.filter(
     (u) => u.hospital_id === hospitalId && u.role === 'therapist' && u.is_active
   ).length;
-  const activeTherapistsCount = activeTherapistUsers;
+  const dailyWorkingMinutesPerTherapist = getDailyWorkingMinutesPerTherapist(settings);
+  const targetMinutesPerDay = activeTherapistsCount * dailyWorkingMinutesPerTherapist;
 
-  const perDayLong = Math.max(
-    THERAPIST_MIN_LONG_PER_DAY,
-    settings?.long_per_therapist_per_day ?? THERAPIST_MIN_LONG_PER_DAY
-  );
-  const perDayShort = Math.max(
-    THERAPIST_MIN_SHORT_PER_DAY,
-    settings?.short_per_therapist_per_day ?? THERAPIST_MIN_SHORT_PER_DAY
-  );
-
+  let plannedVisitsCount = 0;
+  let completedVisitsCount = 0;
   let plannedLongCount = 0;
   let plannedShortCount = 0;
   let completedLongCount = 0;
@@ -609,45 +887,66 @@ export function computeHospitalDailyWorkload(params: {
   let totalCompletedMinutes = 0;
 
   for (const s of sessions) {
-    if (s.hospital_id !== hospitalId) continue;
-    if (s.scheduled_date !== dateISO) continue;
+    if (s.hospital_id !== hospitalId || s.scheduled_date !== dateISO) continue;
     if (s.status !== 'scheduled' && s.status !== 'completed') continue;
     const ref = refMap.get(s.referral_id);
     if (!ref) continue;
-    const th = thMap.get(ref.therapy_id);
-    if (!th || th.performed_by === 'doctor') continue;
+    const refTherapies = getReferralTherapies(ref, thMap);
+    const therapistPart = refTherapies.filter((t) => t.performed_by !== 'doctor');
+    if (therapistPart.length === 0) continue;
 
-    if (th.category === 'long') plannedLongCount++;
-    else plannedShortCount++;
-    totalPlannedMinutes += th.duration_minutes;
+    const visitMinutes =
+      typeof s.daily_visit_minutes === 'number' && s.daily_visit_minutes > 0
+        ? s.daily_visit_minutes
+        : getReferralVisitMinutes(ref, thMap, settings);
+
+    plannedVisitsCount++;
+    totalPlannedMinutes += visitMinutes;
+    for (const t of therapistPart) {
+      if (t.category === 'long') plannedLongCount++;
+      else plannedShortCount++;
+    }
 
     if (s.status === 'completed') {
-      if (th.category === 'long') completedLongCount++;
-      else completedShortCount++;
-      totalCompletedMinutes += th.duration_minutes;
+      completedVisitsCount++;
+      totalCompletedMinutes += visitMinutes;
+      for (const t of therapistPart) {
+        if (t.category === 'long') completedLongCount++;
+        else completedShortCount++;
+      }
     }
   }
+
+  const enableMaxLongCap = Boolean(settings?.enable_max_long_cap);
+  const maxLongCapTotal = enableMaxLongCap
+    ? activeTherapistsCount *
+      Math.max(1, settings?.max_long_therapies_per_therapist_per_day ?? DEFAULT_MAX_LONG_CAP)
+    : null;
 
   return {
     dateISO,
     activeTherapistsCount,
+    dailyWorkingMinutesPerTherapist,
+    plannedVisitsCount,
+    completedVisitsCount,
     plannedLongCount,
     plannedShortCount,
     completedLongCount,
     completedShortCount,
     totalPlannedMinutes,
     totalCompletedMinutes,
-    targetLongPerDay: activeTherapistsCount * perDayLong,
-    targetShortPerDay: activeTherapistsCount * perDayShort,
-    targetMinutesPerDay: activeTherapistsCount * THERAPIST_TARGET_MINUTES_PER_DAY,
+    targetMinutesPerDay,
+    freeMinutesRemaining: Math.max(0, targetMinutesPerDay - totalPlannedMinutes),
+    enableMaxLongCap,
+    maxLongCapTotal,
   };
 }
 
 export interface AvailableTimeSlot {
   startHHmm: string;
   endHHmm: string;
-  value: string; // e.g. "09:00-09:45"
-  label: string; // e.g. "9:00 AM – 9:45 AM"
+  value: string; // e.g. "09:00-09:50"
+  label: string; // e.g. "9:00 AM – 9:50 AM"
   remainingStations: number;
 }
 
@@ -682,7 +981,7 @@ export function computeAvailableStartSlots(params: {
     users,
   } = params;
 
-  if (dates.length === 0) return [];
+  if (dates.length === 0 || durationMinutes <= 0) return [];
 
   const stationCount = Math.max(
     0,
@@ -704,8 +1003,6 @@ export function computeAvailableStartSlots(params: {
   const minOpen = Math.max(...dayHours.map((h) => timeToMinutes(h.openTime)));
   const maxClose = Math.min(...dayHours.map((h) => timeToMinutes(h.closeTime)));
 
-  // Include both 15-min grid marks AND exact session end times so shorter therapies (e.g. 20m/25m)
-  // chain seamlessly back-to-back without wasting 10-15m gaps out of the 6-hour daily capacity.
   const candidateStartsSet = new Set<number>();
   for (let m = minOpen; m + durationMinutes <= maxClose; m += 15) {
     candidateStartsSet.add(m);
@@ -715,11 +1012,16 @@ export function computeAvailableStartSlots(params: {
     if (s.hospital_id !== hospitalId || !dateSet.has(s.scheduled_date)) continue;
     if ((s.status !== 'scheduled' && s.status !== 'completed') || !s.slot_time) continue;
     const ref = refMap.get(s.referral_id);
-    const th = ref ? thMap.get(ref.therapy_id) : undefined;
-    if (!ref || !th || th.performed_by === 'doctor') continue;
+    if (!ref) continue;
+    const visitMins =
+      typeof s.daily_visit_minutes === 'number' && s.daily_visit_minutes > 0
+        ? s.daily_visit_minutes
+        : getReferralVisitMinutes(ref, thMap, settings);
+    if (visitMins <= 0) continue;
+
     const parts = s.slot_time.split('-').map((p) => p.trim());
     const sStart = timeToMinutes(parts[0]);
-    const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + th.duration_minutes;
+    const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + visitMins;
     if (sEnd >= minOpen && sEnd + durationMinutes <= maxClose) {
       candidateStartsSet.add(sEnd);
     }
@@ -749,12 +1051,15 @@ export function computeAvailableStartSlots(params: {
         if (!s.slot_time) continue;
         const ref = refMap.get(s.referral_id);
         if (!ref) continue;
-        const th = thMap.get(ref.therapy_id);
-        if (!th || th.performed_by === 'doctor') continue;
+        const visitMins =
+          typeof s.daily_visit_minutes === 'number' && s.daily_visit_minutes > 0
+            ? s.daily_visit_minutes
+            : getReferralVisitMinutes(ref, thMap, settings);
+        if (visitMins <= 0) continue;
 
         const parts = s.slot_time.split('-').map((p) => p.trim());
         const sStart = timeToMinutes(parts[0]);
-        const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + th.duration_minutes;
+        const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + visitMins;
 
         if (startMin < sEnd && sStart < endMin) {
           if (cleanMobile.length === 10 && ref.patient_mobile.slice(-10) === cleanMobile) {
@@ -810,64 +1115,15 @@ export function computeAvailableStartSlots(params: {
   return results;
 }
 
-export function findCompanionSlot(params: {
-  primarySlotValue: string;
-  primaryDates: string[];
-  secondaryDates: string[];
-  secondaryDuration: number;
-  hospitalId: string;
-  gender: Gender;
-  patientMobile?: string;
-  hospitalTimings: HospitalTiming[];
-  settings: SystemSettings | undefined;
-  sessions: TherapySession[];
-  referrals: PatientReferral[];
-  therapies: TherapyMaster[];
-  users?: User[];
-}): AvailableTimeSlot | null {
-  const { primarySlotValue, primaryDates, secondaryDates, secondaryDuration, ...rest } = params;
-  if (secondaryDates.length === 0) return null;
-
-  const extraBusy: { date: string; startMin: number; endMin: number }[] = [];
-  if (primarySlotValue && primarySlotValue.includes('-')) {
-    const [pStartStr, pEndStr] = primarySlotValue.split('-').map((x) => x.trim());
-    const pStart = timeToMinutes(pStartStr);
-    const pEnd = timeToMinutes(pEndStr);
-    for (const d of primaryDates) {
-      extraBusy.push({ date: d, startMin: pStart, endMin: pEnd });
-    }
-  }
-
-  const candidates = computeAvailableStartSlots({
-    ...rest,
-    dates: secondaryDates,
-    durationMinutes: secondaryDuration,
-    extraBusyForPatient: extraBusy,
-    extraBusyStations: extraBusy,
-  });
-
-  if (candidates.length === 0) return null;
-
-  // Prefer the slot starting immediately after Primary Therapy finishes
-  if (primarySlotValue && primarySlotValue.includes('-')) {
-    const pEndStr = primarySlotValue.split('-')[1]?.trim();
-    const backToBack = candidates.find((c) => c.startHHmm === pEndStr);
-    if (backToBack) return backToBack;
-    const afterPrimary = candidates.find((c) => c.startHHmm >= (pEndStr ?? ''));
-    if (afterPrimary) return afterPrimary;
-  }
-
-  return candidates[0];
-}
-
 export interface DaySpaceSummary {
   dateISO: string;
   shortLabel: string;
-  bookedCount: number;
-  capacity: number;
-  freeCount: number;
+  bookedVisitsCount: number;
   bookedMinutes: number;
-  targetMinutes: number;
+  totalMinutes: number;
+  freeMinutes: number;
+  bookedLongCount: number;
+  maxLongCapTotal: number | null;
 }
 
 export function computeUpcomingDaysSpace(params: {
@@ -875,7 +1131,6 @@ export function computeUpcomingDaysSpace(params: {
   workingDaysCount?: number;
   hospitalId: string;
   gender: Gender;
-  category: 'long' | 'short';
   holidays: Holiday[];
   settings: SystemSettings | undefined;
   sessions: TherapySession[];
@@ -888,7 +1143,6 @@ export function computeUpcomingDaysSpace(params: {
     workingDaysCount = 10,
     hospitalId,
     gender,
-    category,
     holidays,
     settings,
     sessions,
@@ -896,19 +1150,6 @@ export function computeUpcomingDaysSpace(params: {
     therapies,
     users,
   } = params;
-
-  const refMap = new Map(referrals.map((r) => [r.id, r]));
-  const thMap = new Map(therapies.map((t) => [t.id, t]));
-  const capacity = getDailyPoolCapacity(settings, gender, category, users, hospitalId);
-  const poolTherapists = Math.max(
-    0,
-    users
-      ? getAddedTherapistCounts(users, hospitalId)[gender]
-      : gender === 'male'
-        ? settings?.active_male_therapists ?? 0
-        : settings?.active_female_therapists ?? 0
-  );
-  const targetMinutes = poolTherapists * THERAPIST_TARGET_MINUTES_PER_DAY;
 
   const out: DaySpaceSummary[] = [];
   let cursor = fromDateISO;
@@ -918,25 +1159,16 @@ export function computeUpcomingDaysSpace(params: {
     guard++;
     const hCheck = isHolidayOrSunday(cursor, holidays, hospitalId);
     if (!hCheck.blocked) {
-      const bookedCount = getBookedSlotCountForDate(
-        cursor,
+      const status = getDailyGenderBucketStatus({
+        dateISO: cursor,
         hospitalId,
         gender,
-        category,
+        settings,
         sessions,
         referrals,
-        therapies
-      );
-      let bookedMinutes = 0;
-      for (const s of sessions) {
-        if (s.hospital_id !== hospitalId || s.scheduled_date !== cursor) continue;
-        if (s.status !== 'scheduled' && s.status !== 'completed') continue;
-        const r = refMap.get(s.referral_id);
-        if (!r || r.gender !== gender) continue;
-        const th = thMap.get(r.therapy_id);
-        if (!th || th.performed_by === 'doctor') continue;
-        bookedMinutes += th.duration_minutes;
-      }
+        therapies,
+        users,
+      });
       const [y, m, d] = cursor.split('-').map(Number);
       const shortLabel = new Date(y, m - 1, d).toLocaleDateString('en-IN', {
         day: '2-digit',
@@ -945,11 +1177,12 @@ export function computeUpcomingDaysSpace(params: {
       out.push({
         dateISO: cursor,
         shortLabel,
-        bookedCount,
-        capacity,
-        freeCount: Math.max(0, capacity - bookedCount),
-        bookedMinutes,
-        targetMinutes,
+        bookedVisitsCount: status.bookedVisitsCount,
+        bookedMinutes: status.bookedMinutes,
+        totalMinutes: status.totalMinutes,
+        freeMinutes: status.freeMinutes,
+        bookedLongCount: status.bookedLongCount,
+        maxLongCapTotal: status.maxLongCapTotal,
       });
     }
     cursor = addDaysISO(cursor, 1);
@@ -986,13 +1219,15 @@ export function getBookedTimingsForDate(params: {
     if (!s.slot_time || !s.slot_time.includes('-')) continue;
     const ref = refMap.get(s.referral_id);
     if (!ref || ref.gender !== gender) continue;
-    const th = thMap.get(ref.therapy_id);
-    if (!th || th.performed_by === 'doctor') continue;
+    const refTherapies = getReferralTherapies(ref, thMap);
+    const therapistList = refTherapies.filter((t) => t.performed_by !== 'doctor');
+    if (therapistList.length === 0) continue;
+
     const [startHHmm, endHHmm] = s.slot_time.split('-').map((x) => x.trim());
     list.push({
       sessionId: s.id,
       patientName: ref.patient_name,
-      therapyName: th.name,
+      therapyName: therapistList.map((t) => t.name).join(' + '),
       slotLabel: formatSlotRangeDisplay(s.slot_time),
       startHHmm,
       endHHmm,

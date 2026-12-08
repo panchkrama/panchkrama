@@ -24,7 +24,11 @@ import {
 import {
   computeDoctorQuota,
   computeMonthlyWorkingDays,
+  DEFAULT_DAILY_WORKING_MINUTES,
+  DEFAULT_MAX_LONG_CAP,
+  DEFAULT_TRANSITION_GAP_MINUTES,
   formatDisplayDate,
+  formatMinutesAsHours,
   formatMonthLabel,
   formatTime12h,
   getAddedTherapistCounts,
@@ -101,8 +105,18 @@ export function AdminView({
   const [hospName, setHospName] = useState(hospital?.name ?? '');
   const [hospDistrict, setHospDistrict] = useState(hospital?.district ?? '');
   const [hospAddress, setHospAddress] = useState(hospital?.address ?? '');
-  const [longPerDay, setLongPerDay] = useState(String(settings?.long_per_therapist_per_day ?? 5));
-  const [shortPerDay, setShortPerDay] = useState(String(settings?.short_per_therapist_per_day ?? 5));
+  const [dailyWorkMins, setDailyWorkMins] = useState(
+    String(settings?.daily_working_minutes_per_therapist ?? DEFAULT_DAILY_WORKING_MINUTES)
+  );
+  const [transitionGapMins, setTransitionGapMins] = useState(
+    String(settings?.transition_gap_minutes ?? DEFAULT_TRANSITION_GAP_MINUTES)
+  );
+  const [enableMaxLongCap, setEnableMaxLongCap] = useState(
+    Boolean(settings?.enable_max_long_cap ?? false)
+  );
+  const [maxLongPerDay, setMaxLongPerDay] = useState(
+    String(settings?.max_long_therapies_per_therapist_per_day ?? DEFAULT_MAX_LONG_CAP)
+  );
 
   // Month-Wise Hospital Operating Hours State
   const currentMonth = getMonthKey(getTodayISO());
@@ -309,8 +323,19 @@ export function AdminView({
           active_male_therapists: addedTherapistCounts.male,
           active_female_therapists: addedTherapistCounts.female,
           working_days_per_month: calWorkingSummary.workingDays,
-          long_per_therapist_per_day: Math.max(5, Number(longPerDay) || 5),
-          short_per_therapist_per_day: Math.max(5, Number(shortPerDay) || 5),
+          daily_working_minutes_per_therapist: Math.max(
+            60,
+            Math.min(720, Number(dailyWorkMins) || DEFAULT_DAILY_WORKING_MINUTES)
+          ),
+          transition_gap_minutes: Math.max(
+            0,
+            Math.min(30, Number(transitionGapMins) ?? DEFAULT_TRANSITION_GAP_MINUTES)
+          ),
+          enable_max_long_cap: enableMaxLongCap,
+          max_long_therapies_per_therapist_per_day: Math.max(
+            1,
+            Number(maxLongPerDay) || DEFAULT_MAX_LONG_CAP
+          ),
         },
         user
       );
@@ -677,12 +702,16 @@ export function AdminView({
     }
   }
 
-  const effectiveLongPerDay = Math.max(5, Number(longPerDay) || 5);
-  const effectiveShortPerDay = Math.max(5, Number(shortPerDay) || 5);
-  const mCap = addedTherapistCounts.male * effectiveLongPerDay * calWorkingSummary.workingDays;
-  const fCap = addedTherapistCounts.female * effectiveLongPerDay * calWorkingSummary.workingDays;
-  const mShortCap = addedTherapistCounts.male * effectiveShortPerDay * calWorkingSummary.workingDays;
-  const fShortCap = addedTherapistCounts.female * effectiveShortPerDay * calWorkingSummary.workingDays;
+  const effectiveDailyMins = Math.max(
+    60,
+    Math.min(720, Number(dailyWorkMins) || DEFAULT_DAILY_WORKING_MINUTES)
+  );
+  const effectiveTransitionMins = Math.max(
+    0,
+    Math.min(30, Number(transitionGapMins) ?? DEFAULT_TRANSITION_GAP_MINUTES)
+  );
+  const mMonthlyMins = addedTherapistCounts.male * effectiveDailyMins * calWorkingSummary.workingDays;
+  const fMonthlyMins = addedTherapistCounts.female * effectiveDailyMins * calWorkingSummary.workingDays;
 
   return (
     <div className="space-y-4">
@@ -831,10 +860,10 @@ export function AdminView({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 tabular-nums">
-                        M-L: {q.maleLong.usedByDoctor}/{q.maleLong.perDoctorQuota} • M-S:{' '}
-                        {q.maleShort.usedByDoctor}/{q.maleShort.perDoctorQuota} • F-L:{' '}
-                        {q.femaleLong.usedByDoctor}/{q.femaleLong.perDoctorQuota} • F-S:{' '}
-                        {q.femaleShort.usedByDoctor}/{q.femaleShort.perDoctorQuota}
+                        Male: {formatMinutesAsHours(q.malePool.usedMinutesByDoctor)}/
+                        {formatMinutesAsHours(q.malePool.perDoctorMinutesQuota)} • Female:{' '}
+                        {formatMinutesAsHours(q.femalePool.usedMinutesByDoctor)}/
+                        {formatMinutesAsHours(q.femalePool.perDoctorMinutesQuota)}
                       </p>
                     </div>
                   );
@@ -1002,46 +1031,80 @@ export function AdminView({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Long / Therapist / Day (Min 5)
+                  Daily Mins / Therapist (Default 360)
                 </label>
                 <input
                   type="number"
-                  min={5}
-                  value={longPerDay}
-                  onChange={(e) => setLongPerDay(e.target.value)}
+                  min={60}
+                  max={720}
+                  value={dailyWorkMins}
+                  onChange={(e) => setDailyWorkMins(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Short / Therapist / Day (Min 5)
+                  Transition Gap / Visit (Default 5m)
                 </label>
                 <input
                   type="number"
-                  min={5}
-                  value={shortPerDay}
-                  onChange={(e) => setShortPerDay(e.target.value)}
+                  min={0}
+                  max={30}
+                  value={transitionGapMins}
+                  onChange={(e) => setTransitionGapMins(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
                 />
               </div>
             </div>
 
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">
+                    Optional Fatigue Safety Cap on Heavy / Long Therapies
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Optionally limit max Long therapies per therapist/day without wasting remaining minutes for Short therapies.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={enableMaxLongCap}
+                  onChange={(e) => setEnableMaxLongCap(e.target.checked)}
+                  className="w-4 h-4 accent-teal-700 shrink-0"
+                />
+              </label>
+              {enableMaxLongCap && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Max Long Therapies / Therapist / Day (Default 8)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={maxLongPerDay}
+                    onChange={(e) => setMaxLongPerDay(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-slate-200 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="rounded-xl bg-teal-50 border border-teal-200/70 p-3 text-xs text-teal-950 space-y-1 tabular-nums">
               <p className="font-bold">
-                Daily Rule: Min {effectiveLongPerDay} Long + {effectiveShortPerDay} Short ≈ 6 Hours (360 min)/day per Therapist
+                Time-Bucket Rule: {effectiveDailyMins}m ({formatMinutesAsHours(effectiveDailyMins)})/day per Therapist • +{effectiveTransitionMins}m gap added once per patient visit
               </p>
               <p className="text-[11px] text-teal-800">
-                Per-Therapy Count ({activeDoctorsCount} Active Doctors): 1 Patient with 1 Long + 1 Short counts as 1 Long + 1 Short.
+                Equal auto-split across {activeDoctorsCount} Active Doctors ({calWorkingSummary.workingDays} working days in {formatMonthLabel(holCalMonth)}):
               </p>
               <p>
-                • Male Pool: {mCap} Long + {mShortCap} Short/mo →{' '}
-                <strong>{Math.floor(mCap / activeDoctorsCount)}L</strong> /{' '}
-                <strong>{Math.floor(mShortCap / activeDoctorsCount)}S</strong> per Doctor
+                • Male Pool: {formatMinutesAsHours(mMonthlyMins)}/mo →{' '}
+                <strong>{formatMinutesAsHours(Math.floor(mMonthlyMins / activeDoctorsCount))}</strong> per Doctor
               </p>
               <p>
-                • Female Pool: {fCap} Long + {fShortCap} Short/mo →{' '}
-                <strong>{Math.floor(fCap / activeDoctorsCount)}L</strong> /{' '}
-                <strong>{Math.floor(fShortCap / activeDoctorsCount)}S</strong> per Doctor
+                • Female Pool: {formatMinutesAsHours(fMonthlyMins)}/mo →{' '}
+                <strong>{formatMinutesAsHours(Math.floor(fMonthlyMins / activeDoctorsCount))}</strong> per Doctor
               </p>
             </div>
 
