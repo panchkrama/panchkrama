@@ -103,6 +103,23 @@ export interface TherapyMaster {
   default_instructions?: string;
 }
 
+export interface GlobalTherapyCatalogItem {
+  id: string;
+  sr_no: number;
+  name: string;
+  category: TherapyCategory;
+  performed_by: PerformedBy;
+  duration_minutes: number;
+  rate: number;
+  is_active: boolean;
+  image_url?: string;
+  therapy_summary?: string;
+  default_oil?: string;
+  default_required_items?: RequiredItem[];
+  default_instructions?: string;
+  updated_at?: string;
+}
+
 export interface PatientReferral {
   id: string;
   hospital_id: string;
@@ -256,4 +273,5 @@ export interface PanchkramDataSnapshot {
   hospitalTimings: HospitalTiming[];
   chatMessages: ChatMessage[];
   doOrders: DoOrder[];
+  globalTherapies?: GlobalTherapyCatalogItem[];
 }

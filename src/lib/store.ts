@@ -17,6 +17,7 @@ import {
   DoOrder,
   GalleryPhoto,
   Gender,
+  GlobalTherapyCatalogItem,
   Holiday,
   Hospital,
   HospitalTiming,
@@ -137,7 +138,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
   }
   const client = getSupabaseClient();
 
-  const [h, u, st, hol, th, ref, ses, aud, gal, tim, chat, orders] = await Promise.all([
+  const [h, u, st, hol, th, ref, ses, aud, gal, tim, chat, orders, glob] = await Promise.all([
     client.from('hospitals').select('*').order('created_at', { ascending: true }),
     client.from('users').select('*').order('created_at', { ascending: true }),
     client.from('system_settings').select('*'),
@@ -150,6 +151,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     client.from('hospital_timings').select('*').order('month_key', { ascending: true }),
     client.from('chat_messages').select('*').order('created_at', { ascending: true }).limit(200),
     client.from('do_orders').select('*').order('created_at', { ascending: false }).limit(25),
+    client.from('global_therapies_catalog').select('*').order('sr_no', { ascending: true }),
   ]);
 
   if (h.error) throw new Error(h.error.message);
@@ -173,6 +175,7 @@ export async function loadSnapshot(): Promise<PanchkramDataSnapshot> {
     hospitalTimings: (tim.data ?? []) as HospitalTiming[],
     chatMessages: (chat.data ?? []) as ChatMessage[],
     doOrders: (orders.data ?? []) as DoOrder[],
+    globalTherapies: (glob.data ?? []) as GlobalTherapyCatalogItem[],
   };
 }
 
@@ -500,12 +503,36 @@ export async function createHospitalAndAdmin(input: {
     created_at: new Date().toISOString(),
   };
 
-  const seededTherapies: TherapyMaster[] = MASTER_THERAPIES_SEED.map((t) => ({
-    id: uuid(),
-    hospital_id: hospitalId,
-    ...t,
-    is_active: true,
-  }));
+  const { data: globalCatalog } = await client
+    .from('global_therapies_catalog')
+    .select('*')
+    .order('sr_no', { ascending: true });
+
+  const catalogRows = (globalCatalog ?? []) as GlobalTherapyCatalogItem[];
+  const seededTherapies: TherapyMaster[] =
+    catalogRows.length > 0
+      ? catalogRows.map((t) => ({
+          id: uuid(),
+          hospital_id: hospitalId,
+          sr_no: t.sr_no,
+          name: t.name,
+          category: t.category,
+          performed_by: t.performed_by,
+          duration_minutes: t.duration_minutes,
+          rate: t.rate,
+          is_active: t.is_active,
+          image_url: t.image_url ?? '',
+          therapy_summary: t.therapy_summary ?? '',
+          default_oil: t.default_oil ?? '',
+          default_required_items: t.default_required_items ?? [],
+          default_instructions: t.default_instructions ?? '',
+        }))
+      : MASTER_THERAPIES_SEED.map((t) => ({
+          id: uuid(),
+          hospital_id: hospitalId,
+          ...t,
+          is_active: true,
+        }));
 
   const { error: hErr } = await client.from('hospitals').insert(hospital);
   if (hErr) throw new Error(hErr.message);
@@ -563,12 +590,36 @@ export async function createHospitalByAdmin(input: {
     short_per_therapist_per_day: 5,
   };
 
-  const seededTherapies: TherapyMaster[] = MASTER_THERAPIES_SEED.map((t) => ({
-    id: uuid(),
-    hospital_id: hospitalId,
-    ...t,
-    is_active: true,
-  }));
+  const { data: globalCatalog } = await client
+    .from('global_therapies_catalog')
+    .select('*')
+    .order('sr_no', { ascending: true });
+
+  const catalogRows = (globalCatalog ?? []) as GlobalTherapyCatalogItem[];
+  const seededTherapies: TherapyMaster[] =
+    catalogRows.length > 0
+      ? catalogRows.map((t) => ({
+          id: uuid(),
+          hospital_id: hospitalId,
+          sr_no: t.sr_no,
+          name: t.name,
+          category: t.category,
+          performed_by: t.performed_by,
+          duration_minutes: t.duration_minutes,
+          rate: t.rate,
+          is_active: t.is_active,
+          image_url: t.image_url ?? '',
+          therapy_summary: t.therapy_summary ?? '',
+          default_oil: t.default_oil ?? '',
+          default_required_items: t.default_required_items ?? [],
+          default_instructions: t.default_instructions ?? '',
+        }))
+      : MASTER_THERAPIES_SEED.map((t) => ({
+          id: uuid(),
+          hospital_id: hospitalId,
+          ...t,
+          is_active: true,
+        }));
 
   const { error: hErr } = await client.from('hospitals').insert(hospital);
   if (hErr) throw new Error(hErr.message);
@@ -804,6 +855,142 @@ export async function upsertHospitalTiming(input: {
     action_summary: `Set ${input.monthKey} hospital hours to ${input.openTime}–${input.closeTime}`,
     reason: 'Admin monthly timing update',
   });
+}
+
+export async function ensureGlobalCatalogSeeded(): Promise<GlobalTherapyCatalogItem[]> {
+  const client = getSupabaseClient();
+  const { data: existing, error } = await client
+    .from('global_therapies_catalog')
+    .select('*')
+    .order('sr_no', { ascending: true });
+  if (error) throw new Error(error.message);
+  if (existing && existing.length > 0) {
+    return existing as GlobalTherapyCatalogItem[];
+  }
+  const rows = MASTER_THERAPIES_SEED.map((t) => ({
+    id: uuid(),
+    sr_no: t.sr_no,
+    name: t.name,
+    category: t.category,
+    performed_by: t.performed_by,
+    duration_minutes: t.duration_minutes,
+    rate: t.rate,
+    is_active: true,
+    image_url: '',
+    therapy_summary: '',
+    default_oil: '',
+    default_required_items: [] as RequiredItem[],
+    default_instructions: '',
+  }));
+  const { error: insErr } = await client
+    .from('global_therapies_catalog')
+    .upsert(rows, { onConflict: 'name' });
+  if (insErr) throw new Error(insErr.message);
+  const { data: reloaded } = await client
+    .from('global_therapies_catalog')
+    .select('*')
+    .order('sr_no', { ascending: true });
+  return (reloaded ?? rows) as GlobalTherapyCatalogItem[];
+}
+
+export async function saveGlobalTherapyAndSyncAllHospitals(input: {
+  id?: string;
+  previousName?: string;
+  sr_no: number;
+  name: string;
+  category: TherapyMaster['category'];
+  performed_by: TherapyMaster['performed_by'];
+  duration_minutes: number;
+  rate: number;
+  is_active: boolean;
+  image_url?: string;
+  therapy_summary?: string;
+  default_oil?: string;
+  default_required_items?: RequiredItem[];
+  default_instructions?: string;
+}) {
+  const client = getSupabaseClient();
+  await ensureGlobalCatalogSeeded();
+
+  const cleanPayload = {
+    sr_no: input.sr_no,
+    name: input.name.trim(),
+    category: input.category,
+    performed_by: input.performed_by,
+    duration_minutes: Math.max(5, input.duration_minutes),
+    rate: Math.max(0, input.rate),
+    is_active: input.is_active,
+    image_url: input.image_url?.trim() ?? '',
+    therapy_summary: input.therapy_summary?.trim() ?? '',
+    default_oil: input.default_oil?.trim() ?? '',
+    default_required_items: input.default_required_items ?? [],
+    default_instructions: input.default_instructions?.trim() ?? '',
+    updated_at: new Date().toISOString(),
+  };
+
+  if (input.id) {
+    const { error } = await client
+      .from('global_therapies_catalog')
+      .update(cleanPayload)
+      .eq('id', input.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await client
+      .from('global_therapies_catalog')
+      .upsert({ id: uuid(), ...cleanPayload }, { onConflict: 'name' });
+    if (error) throw new Error(error.message);
+  }
+
+  // Propagate immediately to ALL existing hospitals so every login gets it
+  const { data: allHospitals } = await client.from('hospitals').select('id');
+  const hospitalIds = (allHospitals ?? []).map((h: { id: string }) => h.id);
+  const matchName = input.previousName?.trim() || cleanPayload.name;
+
+  for (const hId of hospitalIds) {
+    const { data: existingMatch } = await client
+      .from('therapies_master')
+      .select('id')
+      .eq('hospital_id', hId)
+      .ilike('name', matchName)
+      .maybeSingle();
+
+    if (existingMatch?.id) {
+      await client
+        .from('therapies_master')
+        .update({
+          sr_no: cleanPayload.sr_no,
+          name: cleanPayload.name,
+          category: cleanPayload.category,
+          performed_by: cleanPayload.performed_by,
+          duration_minutes: cleanPayload.duration_minutes,
+          rate: cleanPayload.rate,
+          is_active: cleanPayload.is_active,
+          image_url: cleanPayload.image_url,
+          therapy_summary: cleanPayload.therapy_summary,
+          default_oil: cleanPayload.default_oil,
+          default_required_items: cleanPayload.default_required_items,
+          default_instructions: cleanPayload.default_instructions,
+        })
+        .eq('id', existingMatch.id);
+    } else {
+      await client.from('therapies_master').insert({
+        id: uuid(),
+        hospital_id: hId,
+        sr_no: cleanPayload.sr_no,
+        name: cleanPayload.name,
+        category: cleanPayload.category,
+        performed_by: cleanPayload.performed_by,
+        duration_minutes: cleanPayload.duration_minutes,
+        rate: cleanPayload.rate,
+        is_active: cleanPayload.is_active,
+        image_url: cleanPayload.image_url,
+        therapy_summary: cleanPayload.therapy_summary,
+        default_oil: cleanPayload.default_oil,
+        default_required_items: cleanPayload.default_required_items,
+        default_instructions: cleanPayload.default_instructions,
+      });
+    }
+  }
 }
 
 export async function bulkUpdateCategoryDuration(

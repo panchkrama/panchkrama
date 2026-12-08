@@ -191,6 +191,24 @@ BEGIN
 END;
 $$;
 
+-- 14. SUPER ADMIN GLOBAL THERAPIES CATALOG (Synced to All Existing & Future Hospitals)
+CREATE TABLE IF NOT EXISTS global_therapies_catalog (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sr_no INTEGER NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL CHECK (category IN ('long', 'short', 'doctor_procedure')),
+  performed_by TEXT NOT NULL CHECK (performed_by IN ('therapist', 'doctor')),
+  duration_minutes INTEGER NOT NULL DEFAULT 30 CHECK (duration_minutes > 0),
+  rate NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (rate >= 0),
+  image_url TEXT DEFAULT '',
+  therapy_summary TEXT DEFAULT '',
+  default_oil TEXT DEFAULT '',
+  default_required_items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  default_instructions TEXT DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Idempotent column upgrades for live migrations
 ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS slot_time TEXT DEFAULT '';
 ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS created_by_mobile TEXT;
@@ -279,6 +297,10 @@ ALTER TABLE hospital_timings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE do_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE super_admins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE global_therapies_catalog ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "App access global_therapies_catalog" ON global_therapies_catalog;
+CREATE POLICY "App access global_therapies_catalog" ON global_therapies_catalog FOR ALL USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "App access hospitals" ON hospitals;
 CREATE POLICY "App access hospitals" ON hospitals FOR ALL USING (true) WITH CHECK (true);

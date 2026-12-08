@@ -30,7 +30,6 @@ import {
   addGalleryPhoto,
   addHoliday,
   bulkImportTherapies,
-  bulkUpdateCategoryDuration,
   deleteGalleryPhoto,
   deleteHoliday,
   saveStaffUser,
@@ -130,8 +129,6 @@ export function AdminView({
   // Therapies Master State
   const [thSearch, setThSearch] = useState('');
   const [thCatFilter, setThCatFilter] = useState<'all' | TherapyCategory>('all');
-  const [bulkLongMins, setBulkLongMins] = useState('45');
-  const [bulkShortMins, setBulkShortMins] = useState('20');
   const [therapySheetOpen, setTherapySheetOpen] = useState(false);
   const [editingTherapy, setEditingTherapy] = useState<TherapyMaster | null>(null);
   const [thSr, setThSr] = useState('');
@@ -514,7 +511,7 @@ export function AdminView({
             { id: 'capacity', label: 'Capacity', icon: Settings2 },
             { id: 'staff', label: `Staff (${hospitalStaff.length})`, icon: UserPlus },
             { id: 'holidays', label: `Holidays (${hospitalHolidays.length})`, icon: CalendarOff },
-            { id: 'therapies', label: '95 Therapies', icon: ListChecks },
+            { id: 'therapies', label: `Therapies (${hospitalTherapies.length})`, icon: ListChecks },
             { id: 'gallery', label: 'Photos', icon: ImagePlus },
             { id: 'audit', label: 'Audit', icon: History },
           ] as const
@@ -966,68 +963,9 @@ export function AdminView({
         </div>
       )}
 
-      {/* Section 4: Master 95 Therapies Rate List */}
+      {/* Section 4: Hospital Therapies Rate & Individual Duration List */}
       {section === 'therapies' && (
         <div className="space-y-3">
-          {/* Quick Default Duration Bulk Control for Long vs Short Therapies */}
-          <div className="ios-card p-3.5 space-y-2.5">
-            <p className="text-xs font-bold text-slate-800">
-              Quick Duration &amp; Long/Short Setup (Auto-synced to Supabase)
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-teal-50/70 border border-teal-200/70 p-2.5 space-y-1.5">
-                <p className="text-[11px] font-bold text-teal-900">All Long Therapies</p>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={15}
-                    max={180}
-                    value={bulkLongMins}
-                    onChange={(e) => setBulkLongMins(e.target.value)}
-                    className="w-16 h-8 px-2 rounded-lg bg-white border border-teal-200 text-xs font-bold tabular-nums"
-                  />
-                  <span className="text-[11px] text-teal-800">min</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await bulkUpdateCategoryDuration(hospitalId, 'long', Number(bulkLongMins) || 45);
-                      await onRefresh();
-                      showToast('ok', `All Long therapies set to ${bulkLongMins} mins.`);
-                    }}
-                    className="ml-auto px-2.5 h-8 rounded-lg bg-teal-700 text-white text-[11px] font-bold"
-                  >
-                    Apply
-                  </button>
-                </div>
-              </div>
-              <div className="rounded-xl bg-sky-50/70 border border-sky-200/70 p-2.5 space-y-1.5">
-                <p className="text-[11px] font-bold text-sky-900">All Short Therapies</p>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={5}
-                    max={90}
-                    value={bulkShortMins}
-                    onChange={(e) => setBulkShortMins(e.target.value)}
-                    className="w-16 h-8 px-2 rounded-lg bg-white border border-sky-200 text-xs font-bold tabular-nums"
-                  />
-                  <span className="text-[11px] text-sky-800">min</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await bulkUpdateCategoryDuration(hospitalId, 'short', Number(bulkShortMins) || 20);
-                      await onRefresh();
-                      showToast('ok', `All Short therapies set to ${bulkShortMins} mins.`);
-                    }}
-                    className="ml-auto px-2.5 h-8 rounded-lg bg-sky-700 text-white text-[11px] font-bold"
-                  >
-                    Apply
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <div className="ios-card p-3.5 space-y-2.5">
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -1036,7 +974,7 @@ export function AdminView({
                   type="text"
                   value={thSearch}
                   onChange={(e) => setThSearch(e.target.value)}
-                  placeholder="Search 95 therapies..."
+                  placeholder="Search therapies or add new..."
                   className="w-full h-10 pl-8 pr-3 rounded-xl bg-slate-100 text-xs"
                 />
               </div>
@@ -1118,8 +1056,12 @@ export function AdminView({
                     </div>
                   </div>
                 </div>
-                <span className="text-xs font-extrabold text-teal-800 tabular-nums shrink-0">
-                  ₹{t.rate}
+                <span
+                  className={`text-xs font-extrabold tabular-nums shrink-0 ${
+                    t.rate === 0 ? 'text-emerald-700' : 'text-teal-800'
+                  }`}
+                >
+                  {t.rate === 0 ? 'Free (₹0)' : `₹${t.rate}`}
                 </span>
               </button>
             ))}
@@ -1434,19 +1376,46 @@ export function AdminView({
             </div>
           </div>
 
-          {/* Animated Circular Touch Rotary Dialer (5-min steps) */}
-          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3">
+          {/* Animated Circular Touch Rotary Dialer + Exact Minutes */}
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
             <RotaryDurationDial
               value={Number(thDur) || 20}
               onChange={(mins) => setThDur(String(mins))}
-              label="Spin to Set Duration"
+              label="Individual Therapy Duration (min)"
             />
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
+              <span className="text-[11px] font-semibold text-slate-600">
+                Or type exact minutes:
+              </span>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                required
+                value={thDur}
+                onChange={(e) => setThDur(e.target.value)}
+                className="w-24 h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 tabular-nums text-center"
+              />
+            </div>
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Fixed Rate (₹)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-semibold text-slate-500">
+                Hospital Fee Rate (₹) • ₹0 = Free
+              </label>
+              <button
+                type="button"
+                onClick={() => setThRate('0')}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full transition-colors ${
+                  Number(thRate) === 0
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                }`}
+              >
+                {Number(thRate) === 0 ? 'Free (₹0) ✓' : 'Set Free (₹0)'}
+              </button>
+            </div>
             <input
               type="number"
               min={0}
@@ -1456,26 +1425,6 @@ export function AdminView({
               className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
             />
           </div>
-
-          {(stRole === 'doctor' || stRole === 'incharge' || stRole === 'nodal') && (
-            <label className="flex items-start justify-between gap-2 p-3 rounded-xl bg-teal-50/70 border border-teal-200">
-              <div>
-                <span className="text-xs font-bold text-teal-950 block">
-                  Registration Nodal • मरीज़ पंजीकरण अधिकार
-                </span>
-                <span className="text-[10.5px] text-teal-800 block mt-0.5">
-                  केवल पंचकर्म सहायक और नोडल ही Register Patient देख सकेंगे (एडमिन नहीं)।
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={stRole === 'nodal' ? true : stCanRegister}
-                disabled={stRole === 'nodal'}
-                onChange={(e) => setStCanRegister(e.target.checked)}
-                className="w-5 h-5 accent-teal-700 shrink-0 mt-0.5"
-              />
-            </label>
-          )}
 
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
             <span className="text-xs font-bold text-slate-800">Active in Rate List</span>
