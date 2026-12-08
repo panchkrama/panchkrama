@@ -11,6 +11,7 @@ import {
 import {
   computeEmployeeOfTheMonth,
   formatDisplayDate,
+  formatMinutesAsHours,
   formatMonthLabel,
   formatSlotRangeDisplay,
   getMonthKey,
@@ -121,23 +122,47 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
   }, [periodReferrals, userMap]);
 
   const therapistBreakdown = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; sessions: number; revenue: number }>();
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        sessions: number;
+        longCount: number;
+        shortCount: number;
+        totalMinutes: number;
+        revenue: number;
+      }
+    >();
     for (const s of periodCompletedSessions) {
       if (!s.performed_by_user_id) continue;
       const u = userMap.get(s.performed_by_user_id);
       if (!u || u.role !== 'therapist') continue;
-      const prev = map.get(u.id) ?? { id: u.id, name: u.name, sessions: 0, revenue: 0 };
+      const ref = refMap.get(s.referral_id);
+      const th = ref ? therapyMap.get(ref.therapy_id) : undefined;
+      const prev = map.get(u.id) ?? {
+        id: u.id,
+        name: u.name,
+        sessions: 0,
+        longCount: 0,
+        shortCount: 0,
+        totalMinutes: 0,
+        revenue: 0,
+      };
       map.set(u.id, {
         id: u.id,
         name: u.name,
         sessions: prev.sessions + 1,
+        longCount: prev.longCount + (th?.category === 'long' ? 1 : 0),
+        shortCount: prev.shortCount + (th?.category === 'short' ? 1 : 0),
+        totalMinutes: prev.totalMinutes + (th?.duration_minutes ?? 0),
         revenue: prev.revenue + s.daily_fee_amount,
       });
     }
     return Array.from(map.values()).sort(
       (a, b) => b.revenue - a.revenue || b.sessions - a.sessions
     );
-  }, [periodCompletedSessions, userMap]);
+  }, [periodCompletedSessions, userMap, refMap, therapyMap]);
 
   const therapyBreakdown = useMemo(() => {
     const map = new Map<string, { name: string; category: string; sessions: number; revenue: number }>();
@@ -458,7 +483,9 @@ export function ReportsView({ user, snapshot, hospitalId }: ReportsViewProps) {
                       {idx === 0 ? '🏆 ' : ''}
                       {t.name}
                     </span>
-                    <span className="text-slate-500 tabular-nums">({t.sessions} sessions)</span>
+                    <span className="text-slate-500 tabular-nums">
+                      ({t.longCount}L + {t.shortCount}S • {formatMinutesAsHours(t.totalMinutes)})
+                    </span>
                   </div>
                   <span className="font-extrabold text-emerald-800 tabular-nums">
                     ₹{t.revenue.toLocaleString('en-IN')}

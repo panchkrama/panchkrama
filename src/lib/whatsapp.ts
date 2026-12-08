@@ -22,6 +22,13 @@ export interface WhatsAppDispatchPayload {
   senderName: string;
   senderMobile: string;
   doctorInAppNotified?: boolean;
+  companionTherapy?: {
+    therapyName: string;
+    durationMinutes: number;
+    totalDays: number;
+    scheduledDates: string[];
+    slotTime?: string;
+  };
 }
 
 export function cleanTenDigitMobile(mobile?: string | null): string {
@@ -77,6 +84,11 @@ export function buildPatientWhatsAppMessage(p: WhatsAppDispatchPayload): string 
     `🩺 *थेरेपी (Therapy):* ${p.therapyName} (${p.durationMinutes} mins)`,
     ...(p.registrationNo ? [`🆔 *Reg No:* ${p.registrationNo}`] : []),
     `📅 *दिन व शेड्यूल:* ${p.totalDays} दिन • ${scheduleLine}`,
+    ...(p.companionTherapy
+      ? [
+          `➕ *दूसरी थेरेपी (Companion):* ${p.companionTherapy.therapyName} (${p.companionTherapy.durationMinutes} mins) • ${p.companionTherapy.totalDays} दिन • ${formatScheduleSummary(p.companionTherapy.scheduledDates, p.companionTherapy.slotTime)}`,
+        ]
+      : []),
   ];
 
   if (hasOil) {
@@ -126,6 +138,11 @@ export function buildDoctorNotificationMessage(p: WhatsAppDispatchPayload): stri
     ...(p.registrationNo ? [`🆔 *Reg No:* ${p.registrationNo}`] : []),
     `🩺 *थेरेपी (Therapy):* ${p.therapyName} (${p.durationMinutes} mins)`,
     `📅 *थेरेपी प्लान:* ${p.totalDays} दिन • ${scheduleLine}`,
+    ...(p.companionTherapy
+      ? [
+          `➕ *दूसरी थेरेपी:* ${p.companionTherapy.therapyName} (${p.companionTherapy.durationMinutes} mins) • ${p.companionTherapy.totalDays} दिन • ${formatScheduleSummary(p.companionTherapy.scheduledDates, p.companionTherapy.slotTime)}`,
+        ]
+      : []),
     `🧑‍🔧 *रजिस्टरकर्ता (Therapist):* ${p.senderName} (${p.senderMobile})`,
     '',
     `🔗 *पूरी डिटेल देखने के लिए डॉक्टर पोर्टल लिंक:*`,

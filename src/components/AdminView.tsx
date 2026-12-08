@@ -250,8 +250,8 @@ export function AdminView({
           active_male_therapists: Math.max(0, Number(maleTh) || 0),
           active_female_therapists: Math.max(0, Number(femaleTh) || 0),
           working_days_per_month: Math.max(1, Number(workDays) || 24),
-          long_per_therapist_per_day: Math.max(1, Number(longPerDay) || 5),
-          short_per_therapist_per_day: Math.max(1, Number(shortPerDay) || 5),
+          long_per_therapist_per_day: Math.max(5, Number(longPerDay) || 5),
+          short_per_therapist_per_day: Math.max(5, Number(shortPerDay) || 5),
         },
         user
       );
@@ -511,8 +511,12 @@ export function AdminView({
     }
   }
 
-  const mCap = (Number(maleTh) || 0) * (Number(longPerDay) || 5) * (Number(workDays) || 24);
-  const fCap = (Number(femaleTh) || 0) * (Number(longPerDay) || 5) * (Number(workDays) || 24);
+  const effectiveLongPerDay = Math.max(5, Number(longPerDay) || 5);
+  const effectiveShortPerDay = Math.max(5, Number(shortPerDay) || 5);
+  const mCap = (Number(maleTh) || 0) * effectiveLongPerDay * (Number(workDays) || 24);
+  const fCap = (Number(femaleTh) || 0) * effectiveLongPerDay * (Number(workDays) || 24);
+  const mShortCap = (Number(maleTh) || 0) * effectiveShortPerDay * (Number(workDays) || 24);
+  const fShortCap = (Number(femaleTh) || 0) * effectiveShortPerDay * (Number(workDays) || 24);
 
   return (
     <div className="space-y-4">
@@ -814,11 +818,11 @@ export function AdminView({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Long / Therapist / Day
+                  Long / Therapist / Day (Min 5)
                 </label>
                 <input
                   type="number"
-                  min={1}
+                  min={5}
                   value={longPerDay}
                   onChange={(e) => setLongPerDay(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
@@ -826,11 +830,11 @@ export function AdminView({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Short / Therapist / Day
+                  Short / Therapist / Day (Min 5)
                 </label>
                 <input
                   type="number"
-                  min={1}
+                  min={5}
                   value={shortPerDay}
                   onChange={(e) => setShortPerDay(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold tabular-nums"
@@ -839,14 +843,21 @@ export function AdminView({
             </div>
 
             <div className="rounded-xl bg-teal-50 border border-teal-200/70 p-3 text-xs text-teal-950 space-y-1 tabular-nums">
-              <p className="font-bold">Live Auto-Division Preview ({activeDoctorsCount} Active Doctors):</p>
-              <p>
-                • Male Pool: {mCap} Long/mo → <strong>{Math.floor(mCap / activeDoctorsCount)}</strong>{' '}
-                Long/Doctor
+              <p className="font-bold">
+                Daily Rule: Min {effectiveLongPerDay} Long + {effectiveShortPerDay} Short ≈ 6 Hours (360 min)/day per Therapist
+              </p>
+              <p className="text-[11px] text-teal-800">
+                Per-Therapy Count ({activeDoctorsCount} Active Doctors): 1 Patient with 1 Long + 1 Short counts as 1 Long + 1 Short.
               </p>
               <p>
-                • Female Pool: {fCap} Long/mo →{' '}
-                <strong>{Math.floor(fCap / activeDoctorsCount)}</strong> Long/Doctor
+                • Male Pool: {mCap} Long + {mShortCap} Short/mo →{' '}
+                <strong>{Math.floor(mCap / activeDoctorsCount)}L</strong> /{' '}
+                <strong>{Math.floor(mShortCap / activeDoctorsCount)}S</strong> per Doctor
+              </p>
+              <p>
+                • Female Pool: {fCap} Long + {fShortCap} Short/mo →{' '}
+                <strong>{Math.floor(fCap / activeDoctorsCount)}L</strong> /{' '}
+                <strong>{Math.floor(fShortCap / activeDoctorsCount)}S</strong> per Doctor
               </p>
             </div>
 

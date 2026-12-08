@@ -482,6 +482,104 @@ export function getHospitalHoursForMonth(
   return { openTime: '09:00', closeTime: '15:00', isCustom: false };
 }
 
+export const THERAPIST_MIN_LONG_PER_DAY = 5;
+export const THERAPIST_MIN_SHORT_PER_DAY = 5;
+export const THERAPIST_TARGET_MINUTES_PER_DAY = 360; // 6 Hours per day
+
+export function formatMinutesAsHours(mins: number): string {
+  const safe = Math.max(0, Math.round(mins));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export interface HospitalDailyWorkload {
+  dateISO: string;
+  activeTherapistsCount: number;
+  plannedLongCount: number;
+  plannedShortCount: number;
+  completedLongCount: number;
+  completedShortCount: number;
+  totalPlannedMinutes: number;
+  totalCompletedMinutes: number;
+  targetLongPerDay: number;
+  targetShortPerDay: number;
+  targetMinutesPerDay: number;
+}
+
+export function computeHospitalDailyWorkload(params: {
+  dateISO: string;
+  hospitalId: string;
+  settings: SystemSettings | undefined;
+  users: User[];
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+}): HospitalDailyWorkload {
+  const { dateISO, hospitalId, settings, users, sessions, referrals, therapies } = params;
+  const refMap = new Map(referrals.map((r) => [r.id, r]));
+  const thMap = new Map(therapies.map((t) => [t.id, t]));
+
+  const activeTherapistUsers = users.filter(
+    (u) => u.hospital_id === hospitalId && u.role === 'therapist' && u.is_active
+  ).length;
+  const settingsTherapists =
+    (settings?.active_male_therapists ?? 0) + (settings?.active_female_therapists ?? 0);
+  const activeTherapistsCount = Math.max(1, activeTherapistUsers || settingsTherapists || 1);
+
+  const perDayLong = Math.max(
+    THERAPIST_MIN_LONG_PER_DAY,
+    settings?.long_per_therapist_per_day ?? THERAPIST_MIN_LONG_PER_DAY
+  );
+  const perDayShort = Math.max(
+    THERAPIST_MIN_SHORT_PER_DAY,
+    settings?.short_per_therapist_per_day ?? THERAPIST_MIN_SHORT_PER_DAY
+  );
+
+  let plannedLongCount = 0;
+  let plannedShortCount = 0;
+  let completedLongCount = 0;
+  let completedShortCount = 0;
+  let totalPlannedMinutes = 0;
+  let totalCompletedMinutes = 0;
+
+  for (const s of sessions) {
+    if (s.hospital_id !== hospitalId) continue;
+    if (s.scheduled_date !== dateISO) continue;
+    if (s.status !== 'scheduled' && s.status !== 'completed') continue;
+    const ref = refMap.get(s.referral_id);
+    if (!ref) continue;
+    const th = thMap.get(ref.therapy_id);
+    if (!th || th.performed_by === 'doctor') continue;
+
+    if (th.category === 'long') plannedLongCount++;
+    else plannedShortCount++;
+    totalPlannedMinutes += th.duration_minutes;
+
+    if (s.status === 'completed') {
+      if (th.category === 'long') completedLongCount++;
+      else completedShortCount++;
+      totalCompletedMinutes += th.duration_minutes;
+    }
+  }
+
+  return {
+    dateISO,
+    activeTherapistsCount,
+    plannedLongCount,
+    plannedShortCount,
+    completedLongCount,
+    completedShortCount,
+    totalPlannedMinutes,
+    totalCompletedMinutes,
+    targetLongPerDay: activeTherapistsCount * perDayLong,
+    targetShortPerDay: activeTherapistsCount * perDayShort,
+    targetMinutesPerDay: activeTherapistsCount * THERAPIST_TARGET_MINUTES_PER_DAY,
+  };
+}
+
 export interface AvailableTimeSlot {
   startHHmm: string;
   endHHmm: string;
@@ -495,6 +593,9 @@ export function computeAvailableStartSlots(params: {
   hospitalId: string;
   gender: Gender;
   durationMinutes: number;
+  patientMobile?: string;
+  extraBusyForPatient?: { date: string; startMin: number; endMin: number }[];
+  extraBusyStations?: { date: string; startMin: number; endMin: number }[];
   hospitalTimings: HospitalTiming[];
   settings: SystemSettings | undefined;
   sessions: TherapySession[];
@@ -506,6 +607,9 @@ export function computeAvailableStartSlots(params: {
     hospitalId,
     gender,
     durationMinutes,
+    patientMobile,
+    extraBusyForPatient = [],
+    extraBusyStations = [],
     hospitalTimings,
     settings,
     sessions,
@@ -523,33 +627,61 @@ export function computeAvailableStartSlots(params: {
   );
   if (stationCount === 0) return [];
 
+  const cleanMobile = (patientMobile ?? '').replace(/\D/g, '').slice(-10);
   const refMap = new Map(referrals.map((r) => [r.id, r]));
   const thMap = new Map(therapies.map((t) => [t.id, t]));
 
-  // Find earliest open and latest close across the requested dates to scan candidates
   const dayHours = dates.map((d) =>
     getHospitalHoursForMonth(hospitalId, getMonthKey(d), hospitalTimings)
   );
   const minOpen = Math.max(...dayHours.map((h) => timeToMinutes(h.openTime)));
   const maxClose = Math.min(...dayHours.map((h) => timeToMinutes(h.closeTime)));
 
-  const results: AvailableTimeSlot[] = [];
-  const step = 15;
+  // Include both 15-min grid marks AND exact session end times so shorter therapies (e.g. 20m/25m)
+  // chain seamlessly back-to-back without wasting 10-15m gaps out of the 6-hour daily capacity.
+  const candidateStartsSet = new Set<number>();
+  for (let m = minOpen; m + durationMinutes <= maxClose; m += 15) {
+    candidateStartsSet.add(m);
+  }
+  const dateSet = new Set(dates);
+  for (const s of sessions) {
+    if (s.hospital_id !== hospitalId || !dateSet.has(s.scheduled_date)) continue;
+    if ((s.status !== 'scheduled' && s.status !== 'completed') || !s.slot_time) continue;
+    const ref = refMap.get(s.referral_id);
+    const th = ref ? thMap.get(ref.therapy_id) : undefined;
+    if (!ref || !th || th.performed_by === 'doctor') continue;
+    const parts = s.slot_time.split('-').map((p) => p.trim());
+    const sStart = timeToMinutes(parts[0]);
+    const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + th.duration_minutes;
+    if (sEnd >= minOpen && sEnd + durationMinutes <= maxClose) {
+      candidateStartsSet.add(sEnd);
+    }
+  }
+  for (const eb of extraBusyStations) {
+    if (eb.endMin >= minOpen && eb.endMin + durationMinutes <= maxClose) {
+      candidateStartsSet.add(eb.endMin);
+    }
+  }
+  const candidateStarts = Array.from(candidateStartsSet).sort((a, b) => a - b);
 
-  for (let startMin = minOpen; startMin + durationMinutes <= maxClose; startMin += step) {
+  const results: AvailableTimeSlot[] = [];
+
+  for (const startMin of candidateStarts) {
     const endMin = startMin + durationMinutes;
     let minRemaining = stationCount;
     let availableAllDays = true;
 
     for (const d of dates) {
       let overlaps = 0;
+      let patientBusy = false;
+
       for (const s of sessions) {
         if (s.hospital_id !== hospitalId) continue;
         if (s.scheduled_date !== d) continue;
         if (s.status !== 'scheduled' && s.status !== 'completed') continue;
         if (!s.slot_time) continue;
         const ref = refMap.get(s.referral_id);
-        if (!ref || ref.gender !== gender) continue;
+        if (!ref) continue;
         const th = thMap.get(ref.therapy_id);
         if (!th || th.performed_by === 'doctor') continue;
 
@@ -558,9 +690,35 @@ export function computeAvailableStartSlots(params: {
         const sEnd = parts[1] ? timeToMinutes(parts[1]) : sStart + th.duration_minutes;
 
         if (startMin < sEnd && sStart < endMin) {
+          if (cleanMobile.length === 10 && ref.patient_mobile.slice(-10) === cleanMobile) {
+            patientBusy = true;
+            break;
+          }
+          if (ref.gender === gender) {
+            overlaps++;
+          }
+        }
+      }
+
+      if (!patientBusy) {
+        for (const ep of extraBusyForPatient) {
+          if (ep.date === d && startMin < ep.endMin && ep.startMin < endMin) {
+            patientBusy = true;
+            break;
+          }
+        }
+      }
+      if (patientBusy) {
+        availableAllDays = false;
+        break;
+      }
+
+      for (const es of extraBusyStations) {
+        if (es.date === d && startMin < es.endMin && es.startMin < endMin) {
           overlaps++;
         }
       }
+
       const rem = stationCount - overlaps;
       if (rem <= 0) {
         availableAllDays = false;
@@ -583,4 +741,53 @@ export function computeAvailableStartSlots(params: {
   }
 
   return results;
+}
+
+export function findCompanionSlot(params: {
+  primarySlotValue: string;
+  primaryDates: string[];
+  secondaryDates: string[];
+  secondaryDuration: number;
+  hospitalId: string;
+  gender: Gender;
+  patientMobile?: string;
+  hospitalTimings: HospitalTiming[];
+  settings: SystemSettings | undefined;
+  sessions: TherapySession[];
+  referrals: PatientReferral[];
+  therapies: TherapyMaster[];
+}): AvailableTimeSlot | null {
+  const { primarySlotValue, primaryDates, secondaryDates, secondaryDuration, ...rest } = params;
+  if (secondaryDates.length === 0) return null;
+
+  const extraBusy: { date: string; startMin: number; endMin: number }[] = [];
+  if (primarySlotValue && primarySlotValue.includes('-')) {
+    const [pStartStr, pEndStr] = primarySlotValue.split('-').map((x) => x.trim());
+    const pStart = timeToMinutes(pStartStr);
+    const pEnd = timeToMinutes(pEndStr);
+    for (const d of primaryDates) {
+      extraBusy.push({ date: d, startMin: pStart, endMin: pEnd });
+    }
+  }
+
+  const candidates = computeAvailableStartSlots({
+    ...rest,
+    dates: secondaryDates,
+    durationMinutes: secondaryDuration,
+    extraBusyForPatient: extraBusy,
+    extraBusyStations: extraBusy,
+  });
+
+  if (candidates.length === 0) return null;
+
+  // Prefer the slot starting immediately after Primary Therapy finishes
+  if (primarySlotValue && primarySlotValue.includes('-')) {
+    const pEndStr = primarySlotValue.split('-')[1]?.trim();
+    const backToBack = candidates.find((c) => c.startHHmm === pEndStr);
+    if (backToBack) return backToBack;
+    const afterPrimary = candidates.find((c) => c.startHHmm >= (pEndStr ?? ''));
+    if (afterPrimary) return afterPrimary;
+  }
+
+  return candidates[0];
 }

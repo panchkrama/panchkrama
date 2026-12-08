@@ -658,10 +658,19 @@ export async function updateSystemSettings(
   patch: Partial<Omit<SystemSettings, 'id' | 'hospital_id'>>,
   actor: User
 ) {
+  const safePatch = {
+    ...patch,
+    ...(patch.long_per_therapist_per_day !== undefined
+      ? { long_per_therapist_per_day: Math.max(5, patch.long_per_therapist_per_day) }
+      : {}),
+    ...(patch.short_per_therapist_per_day !== undefined
+      ? { short_per_therapist_per_day: Math.max(5, patch.short_per_therapist_per_day) }
+      : {}),
+  };
   const client = getSupabaseClient();
   const { error } = await client
     .from('system_settings')
-    .update({ ...patch, updated_at: new Date().toISOString() })
+    .update({ ...safePatch, updated_at: new Date().toISOString() })
     .eq('hospital_id', hospitalId);
   if (error) throw new Error(error.message);
 

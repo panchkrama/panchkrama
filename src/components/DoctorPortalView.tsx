@@ -17,6 +17,7 @@ import {
   computeAvailableStartSlots,
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
+  findCompanionSlot,
   findEarliestAvailableDateInMonth,
   formatDisplayDate,
   formatMonthLabel,
@@ -79,6 +80,9 @@ export function DoctorPortalView({
   const [patientMobile, setPatientMobile] = useState('');
   const [therapySearch, setTherapySearch] = useState('');
   const [selectedTherapyId, setSelectedTherapyId] = useState('');
+  const [addSecondTherapy, setAddSecondTherapy] = useState(false);
+  const [therapy2Search, setTherapy2Search] = useState('');
+  const [selectedTherapy2Id, setSelectedTherapy2Id] = useState('');
   const [totalDays, setTotalDays] = useState('7');
   const [startDate, setStartDate] = useState(today);
   const [autoSchedule, setAutoSchedule] = useState(true);
@@ -207,6 +211,20 @@ export function DoctorPortalView({
     [snapshot.therapies]
   );
 
+  const selectedTherapy2 = useMemo(
+    () => (selectedTherapy2Id ? therapyMap.get(selectedTherapy2Id) : undefined),
+    [selectedTherapy2Id, therapyMap]
+  );
+
+  const filteredTherapies2 = useMemo(() => {
+    const q = therapy2Search.trim().toLowerCase();
+    const list = snapshot.therapies
+      .filter((t) => t.hospital_id === hospitalId && t.is_active)
+      .sort((a, b) => a.sr_no - b.sr_no);
+    if (!q) return list;
+    return list.filter((t) => t.name.toLowerCase().includes(q) || String(t.sr_no) === q);
+  }, [snapshot.therapies, hospitalId, therapy2Search]);
+
   const myReferrals = useMemo(
     () =>
       snapshot.referrals.filter(
@@ -264,6 +282,7 @@ export function DoctorPortalView({
           hospitalId,
           gender,
           durationMinutes: selectedTherapy.duration_minutes,
+          patientMobile,
           hospitalTimings: snapshot.hospitalTimings,
           settings,
           sessions: snapshot.sessions,
@@ -290,6 +309,68 @@ export function DoctorPortalView({
         patient_instructions: patientInstructions,
         notes,
       });
+
+      let companionSummary: WhatsAppDispatchPayload['companionTherapy'];
+      if (addSecondTherapy && selectedTherapy2) {
+        let companionSlotTime = '';
+        if (autoSchedule && selectedTherapy2.performed_by !== 'doctor') {
+          const { dates: d2 } = computeConsecutiveWorkingDates({
+            startDateISO: effectiveStart,
+            totalDays: requestedDays,
+            hospitalId,
+            gender,
+            category: selectedTherapy2.category,
+            performedBy: selectedTherapy2.performed_by,
+            holidays: snapshot.holidays,
+            settings,
+            sessions: snapshot.sessions,
+            referrals: snapshot.referrals,
+            therapies: snapshot.therapies,
+          });
+          const compSlot = findCompanionSlot({
+            primarySlotValue: autoSlotTime,
+            primaryDates: res.scheduledDates,
+            secondaryDates: d2,
+            secondaryDuration: selectedTherapy2.duration_minutes,
+            hospitalId,
+            gender,
+            patientMobile,
+            hospitalTimings: snapshot.hospitalTimings,
+            settings,
+            sessions: snapshot.sessions,
+            referrals: snapshot.referrals,
+            therapies: snapshot.therapies,
+          });
+          companionSlotTime = compSlot?.value ?? '';
+        }
+        const bp2 = getTherapyBlueprint(selectedTherapy2.name, selectedTherapy2);
+        const res2 = await createReferral({
+          hospital_id: hospitalId,
+          registration_no: registrationNo,
+          patient_name: patientName,
+          age: Number(age) || 35,
+          gender,
+          patient_mobile: patientMobile,
+          doctor_id: effectiveDoctor.id,
+          therapy: selectedTherapy2,
+          total_days: requestedDays,
+          start_date: effectiveStart,
+          slot_time: companionSlotTime,
+          auto_schedule: autoSchedule,
+          prescribed_oil: isNoneOil(bp2.defaultOil) ? '' : bp2.defaultOil,
+          required_items: bp2.items,
+          patient_instructions: patientInstructions,
+          notes,
+        });
+        companionSummary = {
+          therapyName: selectedTherapy2.name,
+          durationMinutes: selectedTherapy2.duration_minutes,
+          totalDays: requestedDays,
+          scheduledDates: res2.scheduledDates,
+          slotTime: companionSlotTime,
+        };
+      }
+
       const hospObj = snapshot.hospitals.find((h) => h.id === hospitalId);
       setWaDispatch({
         hospitalName: hospObj?.name ?? 'PanchKram AYUSH Hospital',
@@ -309,21 +390,27 @@ export function DoctorPortalView({
         doctorName: effectiveDoctor.name,
         senderName: `Dr. ${effectiveDoctor.name}`,
         senderMobile: effectiveDoctor.mobile,
+        companionTherapy: companionSummary,
       });
       await onRefresh();
       setShowReferSheet(false);
       setRegistrationNo('');
       setPatientName('');
       setPatientMobile('');
+      setAddSecondTherapy(false);
+      setSelectedTherapy2Id('');
+      setTherapy2Search('');
       setPrescribedOil('');
       setRequiredItems([]);
       setPatientInstructions('');
       setNotes('');
       setToast({
         type: res.rolledOverToNextMonth ? 'warn' : 'ok',
-        msg: res.rolledOverToNextMonth
-          ? `Current month quota full — scheduled in Next Month (${formatMonthLabel(res.quotaMonthUsed)}).`
-          : `${res.referral.patient_name} planned for ${selectedTherapy.name} (${requestedDays}d).`,
+        msg: companionSummary
+          ? `${res.referral.patient_name} planned for ${selectedTherapy.name} + ${companionSummary.therapyName} (${requestedDays}d).`
+          : res.rolledOverToNextMonth
+            ? `Current month quota full — scheduled in Next Month (${formatMonthLabel(res.quotaMonthUsed)}).`
+            : `${res.referral.patient_name} planned for ${selectedTherapy.name} (${requestedDays}d).`,
       });
       setTimeout(() => setToast(null), 5000);
     } catch (err) {
@@ -898,6 +985,57 @@ export function DoctorPortalView({
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm tabular-nums"
               />
             </div>
+          </div>
+
+          {/* Optional 2nd Companion Therapy (e.g. 1 Long + 1 Short or 2 Short) */}
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  + Add 2nd Therapy for Same Patient (1 Long + 1 Short / 2 Short)
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  साथ में दूसरी थेरेपी जोड़ें — बैक-टू-बैक टाइम स्लॉट और अलग काउंट होगा
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={addSecondTherapy}
+                onChange={(e) => setAddSecondTherapy(e.target.checked)}
+                className="w-4 h-4 accent-teal-700"
+              />
+            </label>
+            {addSecondTherapy && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-200">
+                <input
+                  type="text"
+                  value={therapy2Search}
+                  onChange={(e) => setTherapy2Search(e.target.value)}
+                  placeholder="Search 2nd therapy (e.g. Nadi Sweda, Nasya, Januvasti)..."
+                  className="w-full h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs"
+                />
+                <div className="max-h-32 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                  {filteredTherapies2.map((t2) => {
+                    const active2 = selectedTherapy2?.id === t2.id;
+                    return (
+                      <button
+                        key={t2.id}
+                        type="button"
+                        onClick={() => setSelectedTherapy2Id(t2.id)}
+                        className={`w-full px-3 py-1.5 text-left flex items-center justify-between text-xs ${
+                          active2 ? 'bg-teal-50 text-teal-950 font-bold' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {t2.sr_no}. {t2.name} ({t2.category === 'long' ? 'Long' : 'Short'} • {t2.duration_minutes}m)
+                        </span>
+                        <span className="font-bold shrink-0 tabular-nums">₹{t2.rate}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {selectedTherapy && selectedTherapy.performed_by !== 'doctor' && (

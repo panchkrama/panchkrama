@@ -22,7 +22,10 @@ import {
   computeAvailableStartSlots,
   computeConsecutiveWorkingDates,
   computeDoctorQuota,
+  computeHospitalDailyWorkload,
+  findCompanionSlot,
   formatDisplayDate,
+  formatMinutesAsHours,
   formatMonthLabel,
   formatSlotRangeDisplay,
   formatTime12h,
@@ -114,6 +117,9 @@ export function FloorPlannerView({
   const [regDoctorId, setRegDoctorId] = useState('');
   const [regTherapySearch, setRegTherapySearch] = useState('');
   const [regTherapyId, setRegTherapyId] = useState('');
+  const [regAddSecond, setRegAddSecond] = useState(false);
+  const [regTherapy2Search, setRegTherapy2Search] = useState('');
+  const [regTherapy2Id, setRegTherapy2Id] = useState('');
   const [regDays, setRegDays] = useState('7');
   const [regStartDate, setRegStartDate] = useState(today);
   const [regSlotTime, setRegSlotTime] = useState('');
@@ -206,6 +212,33 @@ export function FloorPlannerView({
   const selectedRegTherapy = useMemo(
     () => therapistTherapies.find((t) => t.id === regTherapyId) ?? therapistTherapies[0],
     [therapistTherapies, regTherapyId]
+  );
+
+  const filteredRegTherapies2 = useMemo(() => {
+    const q = regTherapy2Search.trim().toLowerCase();
+    if (!q) return therapistTherapies;
+    return therapistTherapies.filter(
+      (t) => t.name.toLowerCase().includes(q) || String(t.sr_no) === q
+    );
+  }, [therapistTherapies, regTherapy2Search]);
+
+  const selectedRegTherapy2 = useMemo(
+    () => (regTherapy2Id ? therapistTherapies.find((t) => t.id === regTherapy2Id) : undefined),
+    [therapistTherapies, regTherapy2Id]
+  );
+
+  const dailyWorkload = useMemo(
+    () =>
+      computeHospitalDailyWorkload({
+        dateISO: selectedDate,
+        hospitalId,
+        settings,
+        users: snapshot.users,
+        sessions: snapshot.sessions,
+        referrals: snapshot.referrals,
+        therapies: snapshot.therapies,
+      }),
+    [selectedDate, hospitalId, settings, snapshot]
   );
 
   const activeRegDoctorId = regDoctorId || activeDoctors[0]?.id || '';
@@ -319,6 +352,7 @@ export function FloorPlannerView({
       hospitalId,
       gender: planningRef.gender,
       durationMinutes: th.duration_minutes,
+      patientMobile: planningRef.patient_mobile,
       hospitalTimings: snapshot.hospitalTimings,
       settings,
       sessions: snapshot.sessions,
@@ -351,6 +385,7 @@ export function FloorPlannerView({
       hospitalId,
       gender: regGender,
       durationMinutes: selectedRegTherapy.duration_minutes,
+      patientMobile: regMobile,
       hospitalTimings: snapshot.hospitalTimings,
       settings,
       sessions: snapshot.sessions,
@@ -358,7 +393,54 @@ export function FloorPlannerView({
       therapies: snapshot.therapies,
     });
     return { ...dateRes, slots };
-  }, [registerOpen, selectedRegTherapy, regDays, regStartDate, hospitalId, regGender, snapshot, settings]);
+  }, [registerOpen, selectedRegTherapy, regDays, regStartDate, hospitalId, regGender, regMobile, snapshot, settings]);
+
+  const regCompanionPreview = useMemo(() => {
+    if (!registerOpen || !regAddSecond || !selectedRegTherapy2 || !regPreview) return null;
+    const days = Math.max(1, Number(regDays) || 1);
+    const primarySlot = regSlotTime || regPreview.slots[0]?.value || '';
+    const dateRes2 = computeConsecutiveWorkingDates({
+      startDateISO: regStartDate,
+      totalDays: days,
+      hospitalId,
+      gender: regGender,
+      category: selectedRegTherapy2.category,
+      performedBy: selectedRegTherapy2.performed_by,
+      holidays: snapshot.holidays,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+    const slot2 = findCompanionSlot({
+      primarySlotValue: primarySlot,
+      primaryDates: regPreview.dates,
+      secondaryDates: dateRes2.dates,
+      secondaryDuration: selectedRegTherapy2.duration_minutes,
+      hospitalId,
+      gender: regGender,
+      patientMobile: regMobile,
+      hospitalTimings: snapshot.hospitalTimings,
+      settings,
+      sessions: snapshot.sessions,
+      referrals: snapshot.referrals,
+      therapies: snapshot.therapies,
+    });
+    return { dates: dateRes2.dates, slot: slot2 };
+  }, [
+    registerOpen,
+    regAddSecond,
+    selectedRegTherapy2,
+    regPreview,
+    regSlotTime,
+    regDays,
+    regStartDate,
+    hospitalId,
+    regGender,
+    regMobile,
+    snapshot,
+    settings,
+  ]);
 
   function showToast(type: 'ok' | 'warn', msg: string) {
     setToast({ type, msg });
@@ -400,9 +482,11 @@ export function FloorPlannerView({
     ref: PatientReferral,
     th: TherapyMaster | undefined,
     dates: string[],
-    slotTime?: string
+    slotTime?: string,
+    companionTherapy?: WhatsAppDispatchPayload['companionTherapy']
   ) {
     const payload = buildPayloadForReferral(ref, th, dates, slotTime);
+    payload.companionTherapy = companionTherapy;
     let doctorInAppNotified = false;
     if (ref.doctor_id && ref.doctor_id !== user.id) {
       try {
@@ -465,6 +549,7 @@ export function FloorPlannerView({
     setRegError('');
     setBusyId('register');
     try {
+      const totalDays = Math.max(1, Number(regDays) || 1);
       const res = await createReferral({
         hospital_id: hospitalId,
         registration_no: regNo,
@@ -474,7 +559,7 @@ export function FloorPlannerView({
         patient_mobile: regMobile,
         doctor_id: activeRegDoctorId,
         therapy: selectedRegTherapy,
-        total_days: Math.max(1, Number(regDays) || 1),
+        total_days: totalDays,
         start_date: regStartDate,
         slot_time: chosenSlot,
         auto_schedule: true,
@@ -482,11 +567,47 @@ export function FloorPlannerView({
         required_items: regItems,
         patient_instructions: regInstructions,
       });
+
+      let companionSummary: WhatsAppDispatchPayload['companionTherapy'];
+      if (regAddSecond && selectedRegTherapy2) {
+        if (!regCompanionPreview?.slot) {
+          throw new Error(
+            `Primary therapy booked, but no back-to-back slot was free for ${selectedRegTherapy2.name}.`
+          );
+        }
+        const bp2 = getTherapyBlueprint(selectedRegTherapy2.name, selectedRegTherapy2);
+        const res2 = await createReferral({
+          hospital_id: hospitalId,
+          registration_no: regNo,
+          patient_name: regName,
+          age: Number(regAge) || 35,
+          gender: regGender,
+          patient_mobile: regMobile,
+          doctor_id: activeRegDoctorId,
+          therapy: selectedRegTherapy2,
+          total_days: totalDays,
+          start_date: regStartDate,
+          slot_time: regCompanionPreview.slot.value,
+          auto_schedule: true,
+          prescribed_oil: isNoneOil(bp2.defaultOil) ? '' : bp2.defaultOil,
+          required_items: bp2.items,
+          patient_instructions: regInstructions,
+        });
+        companionSummary = {
+          therapyName: selectedRegTherapy2.name,
+          durationMinutes: selectedRegTherapy2.duration_minutes,
+          totalDays,
+          scheduledDates: res2.scheduledDates,
+          slotTime: regCompanionPreview.slot.value,
+        };
+      }
+
       await dispatchInAppAndWhatsApp(
         res.referral,
         selectedRegTherapy,
         res.scheduledDates,
-        chosenSlot
+        chosenSlot,
+        companionSummary
       );
       await onRefresh();
       setRegisterOpen(false);
@@ -494,12 +615,17 @@ export function FloorPlannerView({
       setRegName('');
       setRegMobile('');
       setRegSlotTime('');
+      setRegAddSecond(false);
+      setRegTherapy2Id('');
+      setRegTherapy2Search('');
       setRegOil('');
       setRegItems([]);
       setRegInstructions('');
       showToast(
         res.rolledOverToNextMonth ? 'warn' : 'ok',
-        `${res.referral.patient_name} registered & scheduled (${formatSlotRangeDisplay(chosenSlot)}).`
+        companionSummary
+          ? `${res.referral.patient_name}: ${selectedRegTherapy.name} + ${companionSummary.therapyName} scheduled!`
+          : `${res.referral.patient_name} registered & scheduled (${formatSlotRangeDisplay(chosenSlot)}).`
       );
     } catch (err) {
       setRegError(err instanceof Error ? err.message : 'Registration failed');
@@ -771,6 +897,16 @@ export function FloorPlannerView({
                       s.status === 'completed' &&
                       s.scheduled_date.startsWith(currentMonth)
                   );
+                  let thLong = 0;
+                  let thShort = 0;
+                  let thMinutes = 0;
+                  for (const s of completed) {
+                    const r = refMap.get(s.referral_id);
+                    const therapy = r ? therapyMap.get(r.therapy_id) : undefined;
+                    if (therapy?.category === 'long') thLong++;
+                    else if (therapy?.category === 'short') thShort++;
+                    thMinutes += therapy?.duration_minutes ?? 0;
+                  }
                   const rev = completed.reduce((sum, s) => sum + s.daily_fee_amount, 0);
                   return (
                     <div key={th.id} className="p-3 flex items-center justify-between text-xs">
@@ -778,8 +914,9 @@ export function FloorPlannerView({
                         <p className="font-bold text-slate-900">
                           {th.name} {th.id === user.id ? '(You)' : ''}
                         </p>
-                        <p className="text-[11px] text-slate-500">
-                          {th.gender === 'male' ? 'Male Pool' : 'Female Pool'}
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {th.gender === 'male' ? 'Male Pool' : 'Female Pool'} • {thLong} Long +{' '}
+                          {thShort} Short ({formatMinutesAsHours(thMinutes)})
                         </p>
                       </div>
                       <span className="font-bold text-teal-800 tabular-nums">
@@ -940,6 +1077,56 @@ export function FloorPlannerView({
       {/* Stacked Mobile Patient Session Cards */}
       {(filter === 'today' || filter === 'all_active') && (
         <div className="space-y-3">
+          {filter === 'today' && (
+            <div className="ios-card p-3.5 space-y-2 bg-gradient-to-br from-white to-teal-50/40">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-slate-800">
+                  Daily Therapist Target ({dailyWorkload.activeTherapistsCount}{' '}
+                  {dailyWorkload.activeTherapistsCount === 1 ? 'Therapist' : 'Therapists'})
+                </span>
+                <span className="text-[11px] font-extrabold text-teal-800 tabular-nums">
+                  {formatMinutesAsHours(dailyWorkload.totalPlannedMinutes)} /{' '}
+                  {formatMinutesAsHours(dailyWorkload.targetMinutesPerDay)} (6h/day)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px] tabular-nums">
+                <div className="rounded-xl bg-teal-50 border border-teal-100 py-1.5 px-2">
+                  <p className="text-[10px] font-semibold text-teal-800">Long (Min 5/th)</p>
+                  <p className="font-extrabold text-teal-950">
+                    {dailyWorkload.plannedLongCount} / {dailyWorkload.targetLongPerDay}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-sky-50 border border-sky-100 py-1.5 px-2">
+                  <p className="text-[10px] font-semibold text-sky-800">Short (Min 5/th)</p>
+                  <p className="font-extrabold text-sky-950">
+                    {dailyWorkload.plannedShortCount} / {dailyWorkload.targetShortPerDay}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-emerald-50 border border-emerald-100 py-1.5 px-2">
+                  <p className="text-[10px] font-semibold text-emerald-800">Done Time</p>
+                  <p className="font-extrabold text-emerald-950">
+                    {formatMinutesAsHours(dailyWorkload.totalCompletedMinutes)}
+                  </p>
+                </div>
+              </div>
+              <div className="h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-teal-600 transition-all duration-500"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (dailyWorkload.totalPlannedMinutes /
+                          Math.max(1, dailyWorkload.targetMinutesPerDay)) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="px-1 flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               {filter === 'today'
@@ -1463,6 +1650,64 @@ export function FloorPlannerView({
               )}
             </div>
           )}
+
+          {/* Optional 2nd Companion Therapy (e.g. 1 Long + 1 Short or 2 Short) */}
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  + Add 2nd Therapy (1 Long + 1 Short / 2 Short)
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  एक ही मरीज़ के लिए दूसरी थेरेपी साथ शेड्यूल करें (बैक-टू-बैक स्लॉट)
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={regAddSecond}
+                onChange={(e) => setRegAddSecond(e.target.checked)}
+                className="w-4 h-4 accent-teal-700"
+              />
+            </label>
+            {regAddSecond && (
+              <div className="space-y-2 pt-1 border-t border-slate-200">
+                <input
+                  type="text"
+                  value={regTherapy2Search}
+                  onChange={(e) => setRegTherapy2Search(e.target.value)}
+                  placeholder="Search 2nd therapy (Nadi Sweda, Nasya, Januvasti)..."
+                  className="w-full h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs"
+                />
+                <div className="max-h-28 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                  {filteredRegTherapies2.map((t2) => {
+                    const active2 = selectedRegTherapy2?.id === t2.id;
+                    return (
+                      <button
+                        key={t2.id}
+                        type="button"
+                        onClick={() => setRegTherapy2Id(t2.id)}
+                        className={`w-full px-3 py-1.5 text-left flex items-center justify-between text-xs ${
+                          active2 ? 'bg-teal-50 text-teal-950 font-bold' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {t2.sr_no}. {t2.name} ({t2.category === 'long' ? 'Long' : 'Short'} • {t2.duration_minutes}m)
+                        </span>
+                        <span className="font-bold shrink-0 tabular-nums">₹{t2.rate}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedRegTherapy2 && regCompanionPreview && (
+                  <p className="text-[11px] font-semibold text-teal-800">
+                    {regCompanionPreview.slot
+                      ? `✓ Slot #2 auto-assigned: ${regCompanionPreview.slot.label}`
+                      : 'No back-to-back slot available inside hospital hours'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
 
           {regError && (
             <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
